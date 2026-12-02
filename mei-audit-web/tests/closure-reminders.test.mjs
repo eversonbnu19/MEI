@@ -35,7 +35,7 @@ export async function runReminderTests(){
  const mail=core.renderTemplate(core.definition('closure_reminder','company'),{...core.EXAMPLE,lista_contratos_pendentes:'<img src=x>\nCT-2'});
  check(mail.html.includes('Ver fechamentos</a>')&&mail.html.includes('<br>CT-2')&&!mail.html.includes('<img'),'Link e resumo seguros');
  const worker=fs.readFileSync(new URL('../../supabase/functions/mei-closure-reminders/index.ts',import.meta.url),'utf8');
- const clean=s=>stripTypeScriptTypes(s.replace(/^import .*;\n/gm,''),{mode:'transform'}).replace(/\bexport /g,'');
+ const clean=s=>stripTypeScriptTypes(s.replace(/^import .*;\r?\n/gm,'')).replace(/\bexport /g,'');
  async function invoke(options={}){
   const calls=[],sent=[];
   const delivery={id:'delivery-one',company_id:'company',owner_id:'owner',company_name:'Empresa',items:[{occurrence_id:'one',contract_id:'contract1',contract_code:'CT-1',mei_name:'Maria',period_start:'2026-10-01',period_end:'2026-10-31',total_hours:80,entry_ids:['a'],stage:'initial'},{occurrence_id:'two',contract_id:'contract2',contract_code:'CT-2',mei_name:'José',period_start:'2026-10-01',period_end:'2026-10-31',total_hours:20,entry_ids:['b'],stage:'followup'}]};

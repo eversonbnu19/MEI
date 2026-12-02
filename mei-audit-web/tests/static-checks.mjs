@@ -16,20 +16,34 @@ const notifications=read('patch-notifications.js');
 const auditorErp=read('patch-auditor-erp.js');
 const guard=read('entry-guard.js');
 const sw=read('sw.js');
+const {version}=JSON.parse(read('version.json'));
+assert.match(version,/^v[1-9]\d*$/,'version.json deve indicar a versão publicada');
+const query='?v='+version.slice(1);
+for(const [file,paths] of [
+  ['index.html',['manifest.webmanifest','styles.css','entry-guard.js','boot.js']],
+  ['boot.js',['config.js','app.js','patch-direct-users.js','patch-company-dashboard.js',
+    'patch-contract-cancel.js','patch-audit-payment.js','patch-entry-adjustments.js',
+    'patch-preclose-review.js','patch-notifications.js','patch-auditor-erp.js','patch-logout-return.js']],
+  ['app.js',['config.js','settings-home.js','closure-reminders.js']],
+  ['settings-home.js',['email-settings.js','closure-reminders.js']],
+  ['closure-reminders.js',['email-core.mjs','closure-reminders-core.mjs']],
+  ['email-settings.js',['email-core.mjs']],
+  ['patch-direct-users.js',['config.js']],
+  ['direct-registration.js',['config.js']]
+]){
+  const source=read(file);
+  for(const asset of paths) assert.ok(source.includes('./'+asset+query),file+' deve carregar '+asset+query);
+}
+assert.ok(index.includes('name="gestao-version" content="'+version+'"'));
+assert.ok(index.includes('Gestão de Contratos '+version));
+assert.ok(boot.includes("const APP_VERSION='"+version+"'"));
+assert.ok(sw.includes("const CACHE='gestao-contratos-"+version+"'"));
+assert.ok(sw.includes("const RELEASE_QUERY='"+query+"'"));
 
-assert.match(index,/Gestão de Contratos v39/,'index deve identificar visualmente a versao v39');
-assert.match(index,/boot\\.js\\?v=39/,'index deve carregar boot v39');
-assert.match(index,/entry-guard\\.js\\?v=39/,'index deve carregar guarda de entrada v39');
-assert.match(boot,/const APP_VERSION='v39'/,'boot deve declarar v39');
 assert.match(boot,/mei-company-status/,'entrada deve consultar se a empresa principal ja existe');
 assert.match(boot,/const signupBlock=exists\?'':/,'cadastro inicial deve aparecer apenas quando nao existe empresa');
 assert.match(boot,/if\(await companyExists\(\)\)/,'rota de cadastro deve bloquear quando empresa ja existe');
 assert.match(boot,/return true;/,'falha na verificacao deve ocultar cadastro por seguranca');
-assert.match(boot,/app\\.js\\?v=39/,'boot deve carregar app v39');
-assert.match(boot,/patch-preclose-review\\.js\\?v=39/,'boot deve carregar pre-conferencia v39');
-assert.match(boot,/patch-notifications\\.js\\?v=39/,'boot deve carregar notificações v39');
-assert.match(boot,/patch-auditor-erp\\.js\\?v=39/,'boot deve carregar pendências de ERP v39');
-assert.match(boot,/patch-logout-return\\.js\\?v=39/,'boot deve carregar hotfix de logout v39');
 assert.match(app,/navigator\.geolocation\.getCurrentPosition/,'registro por hora deve solicitar GPS');
 assert.match(app,/maximumAge:0/,'registro deve rejeitar localização em cache');
 assert.match(app,/p_latitude:gps\.latitude/,'entrada deve enviar coordenada ao servidor');
@@ -67,13 +81,11 @@ assert.doesNotMatch(auditorErp,/location\.reload/,'confirmação no ERP não dev
 assert.doesNotMatch(auditorErp,/__GESTAO_NOTIFY__/,'confirmação no ERP deve usar apenas o disparo global');
 assert.match(auditorErp,/refreshPendingPanel/,'confirmação no ERP deve atualizar a pendência em tela');
 assert.match(boot,/window\.__GESTAO_APP_OPENING__/,'inicialização deve impedir que login sobrescreva sessão restaurada');
-assert.match(sw,/gestao-contratos-v39/,'service worker deve usar cache v39');
 assert.match(sw,/patch-notifications\.js/,'service worker deve incluir notificações');
 assert.match(sw,/patch-auditor-erp\.js/,'service worker deve incluir pendências de ERP');
 assert.match(sw,/patch-preclose-review\.js/,'service worker deve incluir a pré-conferência');
 assert.match(sw,/patch-logout-return\.js/,'service worker deve incluir hotfix de logout');
 
-console.log('OK - v39: verificações estáticas aprovadas.');
 
 const patchFunction=boot.slice(boot.indexOf('function patchPanelSource('),boot.indexOf('function openApp('));
 for(const source of [app.replace(/\r\n?/g,'\n'),app.replace(/\r\n?/g,'\n').replace(/\n/g,'\r\n')]){
@@ -82,4 +94,98 @@ for(const source of [app.replace(/\r\n?/g,'\n'),app.replace(/\r\n?/g,'\n').repla
  assert.match(transformed,/const sb = window\.__GESTAO_SB__/,'carregador deve compartilhar cliente autenticado');
  assert.match(transformed,/__GESTAO_AFTER_LOGIN_PROMISE__/,'proteção de login deve ser aplicada com LF e CRLF');
 }
+console.log('OK - '+version+': verificações estáticas aprovadas.');
 console.log('OK - carregamento do painel validado com LF e CRLF.');
+
+const scope='https://example.test/MEI/';
+const legacyWorker={scriptURL:scope+'sw.js'};
+const currentWorker={scriptURL:scope+'sw.js'+query};
+const legacyCache='gestao-contratos-v38';
+const currentCache='gestao-contratos-'+version;
+const otherCache='cache-de-outro-app';
+const releaseCheck=boot.slice(boot.indexOf('async function checkRelease('),boot.indexOf('function timeout('))
+  .replace('import.meta.url','moduleUrl');
+
+async function runReleaseCheck({published=version,embedded=version,legacy=false,storage=new Map(),
+  href=scope+'?aba=fechamentos#painel',offline=false,blockedStorage=false}={}){
+  const result={unregistered:[],deleted:[],navigations:[],registered:[]};
+  const registration=(id,scope,active,waiting)=>({scope,active,waiting,async unregister(){result.unregistered.push(id);}});
+  const serviceWorker={
+    controller:legacy?legacyWorker:currentWorker,
+    async getRegistrations(){
+      return [registration('app',scope,this.controller),
+        registration('outro','https://example.test/',legacyWorker),
+        registration('atualizando',scope,legacyWorker,currentWorker)];
+    },
+    async register(url,options){result.registered.push([url.href,options.scope,options.updateViaCache]);}
+  };
+  result.reloading=await vm.runInNewContext(releaseCheck+';checkRelease()',{
+    APP_VERSION:version,moduleUrl:scope+'boot.js'+query,URL,AbortController,setTimeout,clearTimeout,console,
+    navigator:{serviceWorker},document:{querySelector:()=>({content:embedded})},
+    location:{href,replace:url=>result.navigations.push(url)},history:{replaceState(){}},
+    sessionStorage:{getItem:key=>{
+      if(blockedStorage) throw new Error('Armazenamento bloqueado');
+      return storage.get(key);
+    },setItem:(key,value)=>storage.set(key,value)},
+    window:{caches:true},caches:{keys:async()=>[legacyCache,currentCache,otherCache],
+      delete:async key=>result.deleted.push(key)},
+    fetch:async (url,options)=>{
+      assert.equal(url.pathname,'/MEI/version.json');
+      assert.equal(options.cache,'no-store');
+      if(offline) throw new Error('Offline');
+      return {ok:true,json:async()=>({version:published})};
+    }
+  });
+  return result;
+}
+
+const session=new Map();
+const migration=await runReleaseCheck({legacy:true,storage:session});
+assert.equal(migration.reloading,true);
+assert.deepEqual(migration.unregistered,['app']);
+assert.deepEqual(migration.deleted,[legacyCache]);
+assert.deepEqual(migration.navigations,[scope+'?aba=fechamentos&__gestao_v='+version+'#painel']);
+assert.equal((await runReleaseCheck({legacy:true,storage:session})).reloading,false);
+const afterReload=await runReleaseCheck({href:migration.navigations[0],storage:session});
+assert.equal(afterReload.reloading,false);
+assert.deepEqual(afterReload.registered,[[currentWorker.scriptURL,scope,'none']]);
+const future='v'+(Number(version.slice(1))+1);
+const upgrade=await runReleaseCheck({published:future,blockedStorage:true});
+assert.equal(upgrade.reloading,true);
+assert.equal((await runReleaseCheck({published:future,blockedStorage:true,href:upgrade.navigations[0]})).reloading,false);
+assert.equal((await runReleaseCheck({embedded:'v38'})).reloading,true);
+assert.deepEqual((await runReleaseCheck({legacy:true,offline:true})).deleted,[]);
+assert.equal((await runReleaseCheck({published:'v38'})).reloading,false);
+
+const events={};
+const workerActions=[];
+vm.runInNewContext(sw,{
+  URL,Request,Response,
+  fetch:async (request,options)=>{
+    assert.equal(options.cache,'no-store');
+    throw new Error('Offline');
+  },
+  self:{registration:{scope},addEventListener:(name,handler)=>{events[name]=handler;},
+    skipWaiting:async()=>workerActions.push('skipWaiting'),clients:{claim:async()=>workerActions.push('claim')}},
+  caches:{open:async()=>({addAll:async requests=>{
+    for(const request of requests){
+      assert.ok(fs.existsSync(path.join(root,new URL(request.url).pathname.slice('/MEI/'.length))));
+      assert.equal(request.cache,'reload');
+    }
+    workerActions.push('precache');
+  }}),keys:async()=>[legacyCache,currentCache,otherCache],delete:async key=>workerActions.push(key),
+  match:async (request,options)=>{
+    assert.equal(options.cacheName,currentCache);
+    return new Response(request.url||request);
+  }}
+});
+for(const event of ['install','activate']) await new Promise(resolve=>events[event]({waitUntil:resolve}));
+assert.deepEqual(workerActions,['precache','skipWaiting',legacyCache,'claim']);
+const navigate=await new Promise(resolve=>events.fetch({request:{url:migration.navigations[0],method:'GET',mode:'navigate'},respondWith:resolve}));
+assert.equal(await navigate.text(),scope+'index.html');
+const cachedBoot=await new Promise(resolve=>events.fetch({request:new Request(scope+'boot.js'+query),respondWith:resolve}));
+assert.equal(await cachedBoot.text(),scope+'boot.js'+query);
+for(const url of ['version.json?ts=123','boot.js?v=38','../other/index.html']){
+  events.fetch({request:new Request(new URL(url,scope)),respondWith:()=>assert.fail('Cache fora da versão ou escopo')});
+}
+console.log('OK - migração de cache, recarga única e ativação do service worker.');
