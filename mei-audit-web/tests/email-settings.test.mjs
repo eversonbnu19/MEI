@@ -25,7 +25,7 @@ export async function runEmailTests(){
  check(core.renderTemplate({subject:'x',body:'{{constructor}}'},{}).html.includes('campo indisponível'),'Sem propriedades herdadas');
  const helperText=fs.readFileSync(new URL('supabase/functions/_shared/email.ts',base),'utf8');
  const edgeText=fs.readFileSync(new URL('supabase/functions/mei-send-notification/index.ts',base),'utf8');
- const clean=s=>stripTypeScriptTypes(s.replace(/^import .*;\n/gm,''),{mode:'transform'}).replace(/\bexport /g,'');
+ const clean=s=>stripTypeScriptTypes(s.replace(/^import .*;\r?\n/gm,'')).replace(/\bexport /g,'');
  async function invoke(body,options={}){
   const caller=options.caller||'company';
   const user={id:caller,email:caller+'@example.com'};

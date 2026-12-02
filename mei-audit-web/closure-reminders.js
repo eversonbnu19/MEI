@@ -1,5 +1,5 @@
-import {escapeHtml as esc} from './email-core.mjs?v=38';
-import {nextPeriods,localDate,validateSchedule} from './closure-reminders-core.mjs?v=38';
+import {escapeHtml as esc} from './email-core.mjs?v=40';
+import {nextPeriods,localDate,validateSchedule} from './closure-reminders-core.mjs?v=40';
 const fmt=s=>String(s).split('-').reverse().join('/');
 const label=c=>[c.code,c.mei_profiles?.name||'MEI',c.service].join(' — ');
 export async function mountClosureReminders({sb,cid,shell,tabs}){

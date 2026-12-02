@@ -1,6 +1,6 @@
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=40';
 
-const APP_VERSION='v39';
+const APP_VERSION='v40';
 window.__GESTAO_BOOT_STARTED__=true;
 window.__GESTAO_APP_VERSION__=APP_VERSION;
 const app=document.querySelector('#app');
@@ -13,6 +13,83 @@ document.title=`Gestão de Contratos ${APP_VERSION}`;
 function clean(s){return String(s??'').replace(/[<>&]/g,'');}
 function status(msg){const el=document.querySelector('#connectionStatus');if(el)el.textContent=msg||'';}
 function versionBadge(){return `<p class="meta" style="margin-top:6px"><b>Versão ${APP_VERSION}</b></p>`;}
+
+async function checkRelease(){
+  const scope=new URL('./',import.meta.url);
+  const page=new URL(location.href);
+  const embedded=document.querySelector('meta[name="gestao-version"]')?.content;
+  const releaseUrl=new URL('version.json',scope);
+  releaseUrl.searchParams.set('ts',String(Date.now()));
+  const request=new AbortController();
+  const timer=setTimeout(()=>request.abort(),2500);
+  let published;
+  try{
+    const response=await fetch(releaseUrl,{cache:'no-store',signal:request.signal});
+    if(response.ok) published=(await response.json()).version;
+  }catch{
+    // A verificação pode falhar quando o aplicativo está offline.
+  }finally{clearTimeout(timer);}
+
+  const versionNumber=value=>typeof value==='string'&&/^v[1-9]\d*$/.test(value)?Number(value.slice(1)):0;
+  const target=[embedded,published].reduce((latest,version)=>
+    versionNumber(version)>versionNumber(latest)?version:latest,APP_VERSION);
+  if(target===APP_VERSION&&published!==APP_VERSION) return false;
+
+  const workers=navigator.serviceWorker;
+  const workerUrl=new URL(`sw.js?v=${target.slice(1)}`,scope);
+  const olderWorker=worker=>{
+    if(!worker) return false;
+    const url=new URL(worker.scriptURL);
+    return url.origin===scope.origin&&url.pathname===workerUrl.pathname&&
+      versionNumber(`v${url.searchParams.get('v')}`)<versionNumber(target);
+  };
+  let needsReload=target!==APP_VERSION||embedded!==APP_VERSION||olderWorker(workers?.controller);
+  if(workers){
+    try{
+      const registrations=await workers.getRegistrations();
+      const outdated=registrations.filter(registration=>{
+        if(registration.scope!==scope.href) return false;
+        const installed=[registration.installing,registration.waiting,registration.active].filter(Boolean);
+        return installed.length>0&&installed.every(olderWorker);
+      });
+      needsReload ||= outdated.length>0;
+      await Promise.allSettled(outdated.map(registration=>registration.unregister()));
+    }catch(error){console.warn('Não foi possível verificar o service worker:',error);}
+  }
+
+  if(window.caches){
+    try{
+      const keys=await caches.keys();
+      await Promise.allSettled(keys.filter(key=>key.startsWith('gestao-contratos-v')&&key!==`gestao-contratos-${target}`)
+        .map(key=>caches.delete(key)));
+    }catch(error){console.warn('Não foi possível limpar o cache antigo:',error);}
+  }
+
+  if(needsReload&&page.searchParams.get('__gestao_v')!==target){
+    const marker='gestao-contratos-reload';
+    let alreadyReloaded=false;
+    try{
+      alreadyReloaded=sessionStorage.getItem(marker)===target;
+      if(!alreadyReloaded) sessionStorage.setItem(marker,target);
+    }catch{
+      // O parâmetro na URL também limita a recarga se o navegador bloquear o armazenamento.
+    }
+    if(!alreadyReloaded){
+      page.searchParams.set('__gestao_v',target);
+      location.replace(page.href);
+      return true;
+    }
+  }
+
+  if(target!==APP_VERSION||embedded!==APP_VERSION) return false;
+  if(page.searchParams.has('__gestao_v')){
+    page.searchParams.delete('__gestao_v');
+    history.replaceState(history.state,'',page.href);
+  }
+  workers?.register(workerUrl,{scope:scope.href,updateViaCache:'none'})
+    .catch(error=>console.warn('Não foi possível ativar o service worker:',error));
+  return false;
+}
 function timeout(ms,label){return new Promise((_,reject)=>setTimeout(()=>reject(new Error(label||'Tempo limite excedido')),ms));}
 async function withTimeout(promise,ms,label){return Promise.race([promise,timeout(ms,label)]);}
 
@@ -118,7 +195,7 @@ async function showCompanySignup(){
 function patchPanelSource(source){
   source=source.replace(/\r\n?/g,'\n');
   source=source.replace(
-    "import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';\nimport { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';\n\nconst sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);",
+    "import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';\nimport { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=40';\n\nconst sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);",
     "const sb = window.__GESTAO_SB__;\nif(!sb) throw new Error('Cliente do sistema não inicializado.');"
   );
   const oldAfterLogin=`async function afterLogin(){
@@ -158,21 +235,21 @@ function openApp(){
   window.__GESTAO_APP_OPENING__=true;
   appOpenPromise=(async()=>{
     window.__GESTAO_SB__=sb;
-    const response=await fetch('./app.js?v=38',{cache:'no-store'});
+    const response=await fetch('./app.js?v=40',{cache:'no-store'});
     if(!response.ok) throw new Error('Não foi possível carregar o painel.');
     const source=patchPanelSource(await response.text());
     const blobUrl=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
     try{await import(blobUrl);}finally{URL.revokeObjectURL(blobUrl);}
     showPanelVersion();
-    import('./patch-direct-users.js?v=38').catch(console.error);
-    import('./patch-company-dashboard.js?v=38').catch(console.error);
-    import('./patch-contract-cancel.js?v=38').catch(console.error);
-    import('./patch-audit-payment.js?v=38').catch(console.error);
-    import('./patch-entry-adjustments.js?v=38').catch(console.error);
-    import('./patch-preclose-review.js?v=38').catch(console.error);
-    import('./patch-notifications.js?v=38').catch(console.error);
-    import('./patch-auditor-erp.js?v=38').catch(console.error);
-    import('./patch-logout-return.js?v=38').catch(console.error);
+    import('./patch-direct-users.js?v=40').catch(console.error);
+    import('./patch-company-dashboard.js?v=40').catch(console.error);
+    import('./patch-contract-cancel.js?v=40').catch(console.error);
+    import('./patch-audit-payment.js?v=40').catch(console.error);
+    import('./patch-entry-adjustments.js?v=40').catch(console.error);
+    import('./patch-preclose-review.js?v=40').catch(console.error);
+    import('./patch-notifications.js?v=40').catch(console.error);
+    import('./patch-auditor-erp.js?v=40').catch(console.error);
+    import('./patch-logout-return.js?v=40').catch(console.error);
   })();
   appOpenPromise.catch(()=>{appOpenPromise=null;window.__GESTAO_APP_OPENING__=false;});
   return appOpenPromise;
@@ -186,5 +263,7 @@ async function restoreSession(){
   }catch(e){console.warn('Sessão automática indisponível:',e);status('');}
 }
 
-if(isCompanySignup) showCompanySignup();
-else{showAccess();restoreSession();}
+if(!await checkRelease()){
+  if(isCompanySignup) showCompanySignup();
+  else{showAccess();restoreSession();}
+}
