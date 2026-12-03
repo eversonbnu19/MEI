@@ -65,12 +65,12 @@ Deno.serve(async request=>{
     if(!previous) return json({error:'Notificação não localizada'},404);
     event=previous.event; closureId=previous.closure_id; retryNotification=previous;
   }
-  if(!['closure_created','invoice_sent','sent_to_payment','erp_posted','invoice_received'].includes(event||'')||!closureId) return json({error:'Evento ou fechamento inválido'},400);
+  if(!['closure_created','invoice_sent','sent_to_payment','erp_posted','invoice_received','invoice_sequence_alert'].includes(event||'')||!closureId) return json({error:'Evento ou fechamento inválido'},400);
   const {data:closure}=await admin.from('mei_closures').select('id,company_id,mei_id,period_start,period_end,total_value,status,mei_contracts(code,service)').eq('id',closureId).single();
   if(!closure) return json({error:'Fechamento não encontrado'},404);
   const {data:isCompany}=await admin.from('mei_company_users').select('user_id').eq('company_id',closure.company_id).eq('user_id',user.id).maybeSingle();
   const {data:isAuditor}=await admin.from('mei_company_auditors').select('user_id').eq('company_id',closure.company_id).eq('user_id',user.id).maybeSingle();
-  const authorized=(event==='closure_created'||event==='sent_to_payment'||event==='invoice_received')
+  const authorized=(event==='closure_created'||event==='sent_to_payment'||event==='invoice_received'||event==='invoice_sequence_alert')
     ? Boolean(isCompany)
     : event==='erp_posted'
       ? Boolean(isAuditor)
@@ -90,7 +90,7 @@ Deno.serve(async request=>{
       ? eligiblePeople([closure.mei_id])[0]||null
       : event==='invoice_sent'
         ? eligiblePeople((companyMembers||[]).map(x=>x.user_id))[0]||null
-        : event==='erp_posted'
+        : event==='erp_posted'||event==='invoice_sequence_alert'
           ? eligiblePeople((companyMembers||[]).map(x=>x.user_id))[0]||null
           : null;
   const recipients=retryNotification
@@ -116,7 +116,8 @@ Deno.serve(async request=>{
       throw notificationError;
     }
     const contract=(closure.mei_contracts as {code?:string,service?:string}|null)||{};
-    const rendered=renderTemplate(template,{nome_destino:recipientName,nome_origem:profile.name||profile.email,periodo_inicio:formatDate(closure.period_start),periodo_fim:formatDate(closure.period_end),contrato_codigo:contract.code||'—',contrato_servico:contract.service||'—',valor_total:new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(closure.total_value||0)),numero_nfse:invoice?.invoice_number||'—',data_emissao:invoice?.issue_date?formatDate(invoice.issue_date):'—',status:definition(event!,recipientRole)?.label||closure.status,nome_empresa:company?.name||'—'});
+    const {data:sequenceAlert}=event==='invoice_sequence_alert'?await admin.from('mei_invoice_sequence_alerts').select('previous_number,current_number,expected_numeric,created_at').eq('closure_id',closure.id).maybeSingle():{data:null};
+    const rendered=renderTemplate(template,{nome_destino:recipientName,nome_origem:profile.name||profile.email,periodo_inicio:formatDate(closure.period_start),periodo_fim:formatDate(closure.period_end),contrato_codigo:contract.code||'—',contrato_servico:contract.service||'—',valor_total:new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(closure.total_value||0)),numero_nfse:invoice?.invoice_number||'—',data_emissao:invoice?.issue_date?formatDate(invoice.issue_date):'—',status:definition(event!,recipientRole)?.label||closure.status,nome_empresa:company?.name||'—',nfse_anterior:sequenceAlert?.previous_number||'—',nfse_atual:sequenceAlert?.current_number||invoice?.invoice_number||'—',nfse_esperada:sequenceAlert?.expected_numeric==null?'não identificável':String(sequenceAlert.expected_numeric),data_envio:sequenceAlert?.created_at?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(sequenceAlert.created_at)):new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date())});
     try{
       const payload=await sendMail(person.email,rendered);
       await admin.from('mei_notifications').update({status:'sent',sent_at:new Date().toISOString(),updated_at:new Date().toISOString(),provider_message_id:payload.id||null}).eq('id',notification!.id);
@@ -124,6 +125,33 @@ Deno.serve(async request=>{
     }catch(error){
       await admin.from('mei_notifications').update({status:'failed',error:String(error?.message||error).slice(0,1000),updated_at:new Date().toISOString()}).eq('id',notification!.id);
       results.push({email:person.email,status:'failed'});
+    }
+  }
+  if(event==='invoice_sent'&&!retryNotification){
+    const {data:sequenceAlert}=await admin.from('mei_invoice_sequence_alerts').select('previous_number,current_number,expected_numeric,created_at,status').eq('closure_id',closure.id).maybeSingle();
+    if(sequenceAlert?.status==='pending'){
+      const {data:owner}=await admin.from('mei_email_owners').select('user_id').eq('company_id',closure.company_id).maybeSingle();
+      const companyRecipient=eligiblePeople(owner?.user_id?[owner.user_id]:(companyMembers||[]).map(x=>x.user_id))[0]||null;
+      if(companyRecipient){
+        const specialEvent='invoice_sequence_alert';
+        const specialTemplate=await contentFor(admin,closure.company_id,specialEvent,'company');
+        const contract=(closure.mei_contracts as {code?:string,service?:string}|null)||{};
+        const {data:company}=await admin.from('mei_companies').select('name').eq('id',closure.company_id).single();
+        const {data:previousAttempt}=await admin.from('mei_notifications').select('attempt').eq('closure_id',closure.id).eq('event',specialEvent).eq('email',companyRecipient.email).order('attempt',{ascending:false}).limit(1).maybeSingle();
+        const attempt=(previousAttempt?.attempt||0)+1;
+        const {data:specialNotification,error:specialError}=await admin.from('mei_notifications').insert({closure_id:closure.id,event:specialEvent,recipient_role:'company',email:companyRecipient.email,attempt,status:'pending'}).select('id').single();
+        if(!specialError){
+          const rendered=renderTemplate(specialTemplate,{nome_destino:companyRecipient.name||companyRecipient.email,nome_origem:profile.name||profile.email,periodo_inicio:formatDate(closure.period_start),periodo_fim:formatDate(closure.period_end),contrato_codigo:contract.code||'—',contrato_servico:contract.service||'—',valor_total:new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(closure.total_value||0)),numero_nfse:invoice?.invoice_number||'—',data_emissao:invoice?.issue_date?formatDate(invoice.issue_date):'—',status:'Alerta de sequência da NFSe',nome_empresa:company?.name||'—',nfse_anterior:sequenceAlert.previous_number||'—',nfse_atual:sequenceAlert.current_number||invoice?.invoice_number||'—',nfse_esperada:sequenceAlert.expected_numeric==null?'não identificável':String(sequenceAlert.expected_numeric),data_envio:new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(sequenceAlert.created_at))});
+          try{
+            const payload=await sendMail(companyRecipient.email,rendered);
+            await admin.from('mei_notifications').update({status:'sent',sent_at:new Date().toISOString(),updated_at:new Date().toISOString(),provider_message_id:payload.id||null}).eq('id',specialNotification!.id);
+            results.push({email:companyRecipient.email,status:'sent',event:specialEvent});
+          }catch(error){
+            await admin.from('mei_notifications').update({status:'failed',error:String(error?.message||error).slice(0,1000),updated_at:new Date().toISOString()}).eq('id',specialNotification!.id);
+            results.push({email:companyRecipient.email,status:'failed',event:specialEvent});
+          }
+        }else if(specialError.code!=='23505') throw specialError;
+      }
     }
   }
   return json({ok:true,results});
