@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=40';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=41';
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
 
 const esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
