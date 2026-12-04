@@ -7,7 +7,7 @@ const base=new URL('../../',import.meta.url);
 export async function runEmailTests(){
  let checks=0;
  const check=(condition,message)=>{assert.ok(condition,message);checks++;};
- check(core.CATALOG.length===8,'Todos os oito modelos');
+ check(core.CATALOG.length===9,'Todos os nove modelos');
  for(const m of core.CATALOG){
   const rendered=core.renderTemplate(m,core.EXAMPLE);
   check(!rendered.subject.includes('{{')&&!rendered.html.includes('{{'),'Substituição completa: '+m.event);
@@ -46,6 +46,8 @@ export async function runEmailTests(){
      if(table==='mei_company_auditors')data=filters.user_id?(filters.user_id.startsWith('audit')?{user_id:filters.user_id}:null):[{user_id:'audit1'},{user_id:'audit2'}];
      if(table==='mei_invoices')data={invoice_number:'123',issue_date:'2026-11-01'};
      if(table==='mei_companies')data={name:'Empresa Teste'};
+     if(table==='mei_email_owners')data={user_id:'company'};
+     if(table==='mei_invoice_sequence_alerts')data=options.sequenceAlert?{previous_number:'121',current_number:'123',expected_numeric:122,created_at:'2026-11-01T12:30:00Z',status:'pending'}:null;
      if(table==='mei_email_templates')data=options.custom?{subject:'Personalizado {{nome_destino}}',body:'**Valor:** {{valor_total}}'}:null;
      if(table==='mei_notifications'){
       if(operation==='insert'){data={id:'notification'};if(options.duplicate)error={code:'23505'};}
@@ -82,6 +84,9 @@ export async function runEmailTests(){
   check(result.sent.every(x=>x.from===core.MAIL_FROM),'Remetente fixo');
   check(result.payload.results.every(x=>x.status==='sent'),'Envio registrado');
  }
+ const sequence=await invoke({event:'invoice_sent',closure_id:'closure'},{caller:'mei',sequenceAlert:true});
+ check(sequence.sent.length===2&&sequence.sent[0].to[0]==='company@example.com'&&sequence.sent[1].to[0]==='company@example.com','Alerta de sequência enviado ao contratante');
+ check(sequence.sent[1].html.includes('121')&&sequence.sent[1].html.includes('123')&&sequence.sent[1].html.includes('122'),'Alerta contém NFSe anterior, atual e esperada');
  const retry=await invoke({action:'retry',notification_id:'old'});
  check(retry.sent[0].to[0]==='a@example.com','Reenvio histórico mantido');
  const unauthorized=await invoke({event:'closure_created',closure_id:'closure'},{caller:'mei'});
