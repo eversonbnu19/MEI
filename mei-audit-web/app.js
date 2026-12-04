@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=40';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=41';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 const app = document.querySelector('#app');
@@ -109,7 +109,7 @@ async function render(){
 }
 
 async function renderMei(){
-  const tabs=[['inicio','Registrar'],['historico','Histórico'],['fechamentos','Fechamentos / NF']];
+  const tabs=[['inicio','Registrar'],['historico','Mês atual'],['fechamentos','Notas fiscais']];
   if(tab==='historico') return meiHistory(tabs);
   if(tab==='fechamentos') return meiClosures(tabs);
   const contracts=await q('mei_contracts',{eq:{mei_id:profile.id}});
@@ -133,15 +133,39 @@ async function renderMei(){
   document.querySelectorAll('[data-piece]').forEach(b=>b.onclick=async()=>{const id=b.dataset.piece;try{const{error}=await sb.rpc('mei_add_piece',{p_contract:id,p_piece_rate:document.querySelector(`#piece_${id}`).value,p_lot:document.querySelector(`#lot_${id}`).value,p_quantity:Number(document.querySelector(`#qty_${id}`).value),p_session:sessionId});if(error)throw error;toast('Produção registrada');render()}catch(e){toast(e.message)}});
 }
 async function meiHistory(tabs){
-  const h=await q('mei_hour_entries',{eq:{mei_id:profile.id},order:'started_at'}), p=await q('mei_piece_entries',{eq:{mei_id:profile.id},order:'produced_at'});
-  const rows=[...h.map(x=>({d:x.started_at,t:'Hora',r:`${fmt(x.started_at)} → ${fmt(x.ended_at)}`,q:x.minutes_worked?`${(x.minutes_worked/60).toFixed(2)} h`:'Em andamento',v:x.total_value,c:x.closure_id})),...p.map(x=>({d:x.produced_at,t:'Peça',r:`${x.piece_name} • lote ${x.lot_number}`,q:x.quantity,v:x.total_value,c:x.closure_id}))].sort((a,b)=>new Date(b.d)-new Date(a.d));
-  shell(`<div class="card"><h2>Histórico</h2><div class="table"><table><tr><th>Data</th><th>Modelo</th><th>Registro</th><th>Qtd/Horas</th><th>Valor</th><th>Fechamento</th></tr>${rows.map(x=>`<tr><td>${fmt(x.d)}</td><td>${x.t}</td><td>${esc(x.r)}</td><td>${x.q}</td><td>${brl(x.v)}</td><td>${x.c?'<span class="badge b-ok">Fechado</span>':'<span class="badge b-warn">Aberto</span>'}</td></tr>`).join('')}</table></div></div>`,tabs);
+  const month=today().slice(0,7);
+  const h=(await q('mei_hour_entries',{eq:{mei_id:profile.id},order:'started_at'}))
+    .filter(x=>!x.closure_id&&new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date(x.started_at)).startsWith(month));
+  const p=await q('mei_piece_entries',{eq:{mei_id:profile.id},order:'produced_at'});
+  const rows=[
+    ...h.map(x=>({d:x.started_at,t:'Hora',r:`${fmt(x.started_at)} → ${fmt(x.ended_at)}`,q:x.minutes_worked?`${(x.minutes_worked/60).toFixed(2)} h`:'Em andamento',v:x.total_value})),
+    ...p.filter(x=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date(x.produced_at)).startsWith(month))
+      .map(x=>({d:x.produced_at,t:'Peça',r:`${x.piece_name} • lote ${x.lot_number}`,q:x.quantity,v:x.total_value}))
+  ].sort((a,b)=>new Date(b.d)-new Date(a.d));
+  shell(`<div class="card"><h2>Lançamentos do mês atual</h2><p class="meta">Períodos já fechados pela Empresa não ficam disponíveis ao contratado.</p><div class="table"><table><tr><th>Data</th><th>Modelo</th><th>Registro</th><th>Qtd/Horas</th><th>Valor</th></tr>${rows.map(x=>`<tr><td>${fmt(x.d)}</td><td>${x.t}</td><td>${esc(x.r)}</td><td>${x.q}</td><td>${brl(x.v)}</td></tr>`).join('')||'<tr><td colspan="5">Nenhum lançamento disponível no mês atual.</td></tr>'}</table></div></div>`,tabs);
 }
 async function meiClosures(tabs){
   const cls=await q('mei_closures',{eq:{mei_id:profile.id},order:'closed_at'}), invs=await q('mei_invoices');
-  const html=`<div class="card"><h2>Fechamentos e notas fiscais</h2>${cls.map(c=>{const i=invs.find(x=>x.closure_id===c.id);return `<section class="card"><b>${c.period_start} a ${c.period_end}</b><div>${brl(c.total_value)} • <span class="badge">${c.status}</span></div><p class="meta">Fechado em ${fmt(c.closed_at)}</p>${i?`<p>NF ${esc(i.invoice_number)} • enviada ${fmt(i.uploaded_at)}</p>`:`<div class="two"><div class="field"><label>Número NF</label><input id="n_${c.id}"></div><div class="field"><label>Data emissão</label><input id="d_${c.id}" type="date" value="${today()}"></div></div><div class="field"><label>Arquivo PDF/JPG/PNG</label><input id="f_${c.id}" type="file" accept="application/pdf,image/jpeg,image/png"></div><button class="pri" data-invoice="${c.id}">Enviar nota fiscal</button>`}</section>`}).join('')||'<p class="meta">Nenhum fechamento.</p>'}</div>`;
-  shell(html,tabs);
-  document.querySelectorAll('[data-invoice]').forEach(b=>b.onclick=async()=>{const id=b.dataset.invoice,f=document.querySelector(`#f_${id}`).files[0];if(!f)return toast('Selecione o arquivo');try{const path=`${profile.id}/${id}/${Date.now()}_${f.name.replace(/[^a-zA-Z0-9._-]/g,'_')}`;let{error}=await sb.storage.from('mei-invoices').upload(path,f);if(error)throw error;const r=await sb.rpc('mei_register_invoice',{p_closure:id,p_number:document.querySelector(`#n_${id}`).value,p_issue_date:document.querySelector(`#d_${id}`).value,p_path:path,p_file_name:f.name,p_mime:f.type,p_size:f.size});if(r.error)throw r.error;toast('NF enviada para a empresa');render()}catch(e){toast(e.message)}});
+  const cards=cls.map(c=>{
+    const i=invs.find(x=>x.closure_id===c.id);
+    if(i)return `<section class="card"><b>NFSe ${esc(i.invoice_number)}</b><p class="meta">Período de referência: ${c.period_start} a ${c.period_end}</p><p>Emissão: ${esc(i.issue_date||'—')} • enviada ${fmt(i.uploaded_at)}</p></section>`;
+    if(c.status!=='awaiting_invoice')return '';
+    return `<section class="card"><b>NFSe pendente</b><p class="meta">Período de referência: ${c.period_start} a ${c.period_end}</p><div class="two"><div class="field"><label>Número NF</label><input id="n_${c.id}"></div><div class="field"><label>Data emissão</label><input id="d_${c.id}" type="date" value="${today()}"></div></div><div class="field"><label>Arquivo PDF/JPG/PNG</label><input id="f_${c.id}" type="file" accept="application/pdf,image/jpeg,image/png"></div><button class="pri" data-invoice="${c.id}">Enviar nota fiscal</button></section>`;
+  }).join('');
+  shell(`<div class="card"><h2>Notas fiscais</h2><p class="meta">O histórico mantém somente as NFSe e os períodos que aguardam envio de nota. Os horários de períodos fechados não são exibidos.</p>${cards||'<p class="meta">Nenhuma nota fiscal disponível.</p>'}</div>`,tabs);
+  document.querySelectorAll('[data-invoice]').forEach(b=>b.onclick=async()=>{
+    const id=b.dataset.invoice,f=document.querySelector(`#f_${id}`).files[0];
+    if(!f)return toast('Selecione o arquivo');
+    try{
+      const number=(document.querySelector(`#n_${id}`).value||'').trim();
+      if(!number)throw new Error('Informe o número da NFSe.');
+      const path=`${profile.id}/${id}/${Date.now()}_${f.name.replace(/[^a-zA-Z0-9._-]/g,'_')}`;
+      let{error}=await sb.storage.from('mei-invoices').upload(path,f);if(error)throw error;
+      const result=await sb.rpc('mei_register_invoice',{p_closure:id,p_number:number,p_issue_date:document.querySelector(`#d_${id}`).value,p_path:path,p_file_name:f.name,p_mime:f.type,p_size:f.size});
+      if(result.error)throw result.error;
+      toast('NF enviada para a empresa');render();
+    }catch(e){toast(e.message)}
+  });
 }
 
 async function companyBase(){
@@ -157,7 +181,7 @@ async function renderCompany(){
   if(emailOwner?.user_id===profile.id) tabs.push(['configuracoes','Configurações']);
   if(tab==='configuracoes'){
     if(emailOwner?.user_id!==profile.id) throw new Error('Somente a Empresa principal pode acessar Configurações.');
-    const {mountSettings}=await import(new URL('./settings-home.js?v=40',window.location.href).href);
+    const {mountSettings}=await import(new URL('./settings-home.js?v=41',window.location.href).href);
     return mountSettings({sb,cid,shell,tabs});
   }
   if(tab==='usuarios') return companyUsers(tabs,cid);
@@ -167,7 +191,7 @@ async function renderCompany(){
   const people=await sb.rpc('mei_company_people',{p_company:cid});
   shell(`<div class="grid"><div class="card kpi"><small>Usuários vinculados</small><strong>${people.data?.length||0}</strong></div><div class="card kpi"><small>Contratos</small><strong>${cs.length}</strong></div><div class="card kpi"><small>Aguardando NF</small><strong>${cl.filter(x=>x.status==='awaiting_invoice').length}</strong></div><div class="card kpi"><small>Total fechado</small><strong>${brl(cl.reduce((s,x)=>s+Number(x.total_value),0))}</strong></div></div><div class="card"><h2>Fluxo seguro de cadastro</h2><p>1. A empresa é o cadastro principal.</p><p>2. A empresa envia convites por e-mail para MEIs e Auditoria.</p><p>3. Cada convidado aceita o convite e passa a enxergar somente os dados desta empresa.</p></div>`,tabs);
   if(emailOwner?.user_id===profile.id){
-    try{const {mountPendingReminder}=await import(new URL('./closure-reminders.js?v=40',window.location.href).href);await mountPendingReminder({sb,cid});}catch(e){console.warn('Aviso de fechamento indisponível',e);}
+    try{const {mountPendingReminder}=await import(new URL('./closure-reminders.js?v=41',window.location.href).href);await mountPendingReminder({sb,cid});}catch(e){console.warn('Aviso de fechamento indisponível',e);}
   }
 }
 async function companyUsers(tabs,cid){
@@ -201,12 +225,18 @@ async function companyContracts(tabs,cid){
 }
 async function companyClosures(tabs,cid){
   const cs=await q('mei_contracts',{eq:{company_id:cid}}), cls=await q('mei_closures',{eq:{company_id:cid},order:'closed_at'}), invs=await q('mei_invoices');
-  let html=`<div class="card"><h2>Fechar período</h2><div class="field"><label>Contrato</label><select id="closeContract">${cs.map(c=>`<option value="${c.id}">${esc(c.code)} — ${esc(c.service)}</option>`).join('')}</select></div><div class="two"><div class="field"><label>Início</label><input id="closeStart" type="date"></div><div class="field"><label>Fim</label><input id="closeEnd" type="date"></div></div><button class="pri" id="closeBtn">Fechar período</button></div><div class="card"><h2>Fechamentos</h2>${cls.map(c=>{const i=invs.find(x=>x.closure_id===c.id);return `<section class="card"><b>${c.period_start} a ${c.period_end}</b><p>${brl(c.total_value)} • ${c.status}</p>${i?`<p>NF ${esc(i.invoice_number)} <button class="sec" data-download="${i.id}" data-path="${esc(i.storage_path)}" data-closure="${c.id}">Baixar NF</button></p>`:'<p class="meta">Aguardando NF do MEI.</p>'}${['invoice_sent','invoice_received'].includes(c.status)?`<button class="pri" data-pay="${c.id}">Encaminhar p/ pagamento</button>`:''}</section>`}).join('')||'<p class="meta">Nenhum fechamento.</p>'}</div>`;
+  const {data:sequenceAlerts,error:sequenceError}=await sb.from('mei_invoice_sequence_alerts').select('*').eq('company_id',cid).order('created_at',{ascending:false});if(sequenceError)throw sequenceError;
+  const pendingSequence=(sequenceAlerts||[]).filter(a=>a.status==='pending');
+  const alertHtml=pendingSequence.length?`<div class="card"><h2>Alertas de NFSe sequencial</h2><p class="meta">A NFSe foi recebida normalmente, mas a numeração ficou em sequência direta à última nota do mesmo prestador.</p>${pendingSequence.map(a=>`<section class="notice"><b>Atenção: NFSe sequencial à anterior</b><p>Anterior: <b>${esc(a.previous_number||'não identificada')}</b> • Atual: <b>${esc(a.current_number)}</b> • Sequência identificada: <b>${a.expected_numeric??'não identificável'}</b></p><div class="actions"><button class="sec" data-seq-validate="${a.id}">Validar</button><button class="sec" data-seq-justify="${a.id}">Justificar</button></div></section>`).join('')}</div>`:'';
+  let html=alertHtml+`<div class="card"><h2>Fechar período</h2><div class="field"><label>Contrato</label><select id="closeContract">${cs.map(c=>`<option value="${c.id}">${esc(c.code)} — ${esc(c.service)}</option>`).join('')}</select></div><div class="two"><div class="field"><label>Início</label><input id="closeStart" type="date"></div><div class="field"><label>Fim</label><input id="closeEnd" type="date"></div></div><button class="pri" id="closeBtn">Fechar período</button></div><div class="card"><h2>Fechamentos</h2>${cls.map(c=>{const i=invs.find(x=>x.closure_id===c.id);return `<section class="card"><b>${c.period_start} a ${c.period_end}</b><p>${brl(c.total_value)} • ${c.status}</p>${i?`<p>NF ${esc(i.invoice_number)} <button class="sec" data-download="${i.id}" data-path="${esc(i.storage_path)}" data-closure="${c.id}">Baixar NF</button></p>`:'<p class="meta">Aguardando NF do MEI.</p>'}${['invoice_sent','invoice_received'].includes(c.status)?`<button class="pri" data-pay="${c.id}">Encaminhar p/ pagamento</button>`:''}</section>`}).join('')||'<p class="meta">Nenhum fechamento.</p>'}</div>`;
   shell(html,tabs);
   document.querySelector('#closeBtn').onclick=async()=>{try{const contract=document.querySelector('#closeContract')?.value;const start=document.querySelector('#closeStart')?.value;const end=document.querySelector('#closeEnd')?.value;if(!contract||!start||!end)throw new Error('Informe contrato e período.');const{error}=await sb.rpc('mei_close_period',{p_contract:contract,p_start:start,p_end:end});if(error)throw error;toast('Período fechado');render()}catch(e){toast(e.message)}};
   document.querySelectorAll('[data-download]').forEach(b=>b.onclick=async()=>{try{const{data,error}=await sb.storage.from('mei-invoices').createSignedUrl(b.dataset.path,60);if(error)throw error;window.open(data.signedUrl,'_blank');await sb.rpc('mei_mark_invoice_received',{p_closure:b.dataset.closure});render()}catch(e){toast(e.message)}});
   document.querySelectorAll('[data-pay]').forEach(b=>b.onclick=async()=>{try{const{error}=await sb.rpc('mei_send_to_payment',{p_closure:b.dataset.pay});if(error)throw error;toast('Encaminhado para pagamento');render()}catch(e){toast(e.message)}});
+  document.querySelectorAll('[data-seq-validate]').forEach(b=>b.onclick=async()=>{try{const{error}=await sb.rpc('mei_resolve_invoice_sequence_alert',{p_alert:b.dataset.seqValidate,p_status:'validated',p_reason:null});if(error)throw error;toast('Alerta validado e registrado');render()}catch(e){toast(e.message)}});
+  document.querySelectorAll('[data-seq-justify]').forEach(b=>b.onclick=async()=>{const reason=prompt('Informe a justificativa para a divergência da sequência da NFSe:');if(!reason?.trim())return;try{const{error}=await sb.rpc('mei_resolve_invoice_sequence_alert',{p_alert:b.dataset.seqJustify,p_status:'justified',p_reason:reason.trim()});if(error)throw error;toast('Justificativa registrada');render()}catch(e){toast(e.message)}});
 }
+
 
 async function auditorCompany(){
   const a=await q('mei_company_auditors',{eq:{user_id:profile.id}});

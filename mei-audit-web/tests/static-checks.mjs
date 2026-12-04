@@ -48,6 +48,11 @@ assert.match(app,/navigator\.geolocation\.getCurrentPosition/,'registro por hora
 assert.match(app,/maximumAge:0/,'registro deve rejeitar localização em cache');
 assert.match(app,/p_latitude:gps\.latitude/,'entrada deve enviar coordenada ao servidor');
 assert.match(app,/p_accuracy:gps\.accuracy/,'registro deve enviar precisão ao servidor');
+assert.match(app,/Mês atual/,'MEI deve ter visão operacional restrita ao mês atual');
+assert.match(app,/Períodos já fechados pela Empresa não ficam disponíveis ao contratado/,'MEI não deve visualizar horas de períodos fechados');
+assert.match(app,/Notas fiscais/,'MEI deve manter histórico documental de NFSe');
+assert.match(app,/mei_invoice_sequence_alerts/,'Empresa deve visualizar alertas de sequência da NFSe');
+assert.match(app,/mei_resolve_invoice_sequence_alert/,'Empresa deve validar ou justificar divergência de NFSe com auditoria');
 
 assert.match(logoutPatch,/#logout/,'hotfix deve detectar clique em sair');
 assert.match(logoutPatch,/#app \.login #signup/,'hotfix deve detectar a tela antiga de login');
