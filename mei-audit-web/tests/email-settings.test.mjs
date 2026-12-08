@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import {stripTypeScriptTypes} from 'node:module';
 import * as core from '../email-core.mjs';
 const base=new URL('../../',import.meta.url);
+const closureId='c46e562e-125c-4d27-b052-b7b77bc89783';
 export async function runEmailTests(){
  let checks=0;
  const check=(condition,message)=>{assert.ok(condition,message);checks++;};
@@ -41,7 +42,7 @@ export async function runEmailTests(){
      calls.push({table,operation,filters:{...filters},value});
      let data=null,error=null;
      if(table==='mei_profiles')data=filters.id?people.find(p=>p.id===filters.id):people;
-     if(table==='mei_closures')data={id:'closure',company_id:'cid',mei_id:'mei',period_start:'2026-10-01',period_end:'2026-10-31',total_value:2500,status:'awaiting_invoice',mei_contracts:{code:'CT-001',service:'Serviço'}};
+     if(table==='mei_closures')data={id:closureId,company_id:'cid',mei_id:'mei',period_start:'2026-10-01',period_end:'2026-10-31',total_value:2500,status:options.closureStatus||(body.event==='sent_to_payment'?'sent_to_payment':'awaiting_invoice'),mei_contracts:{code:'CT-001',service:'Serviço'}};
      if(table==='mei_company_users')data=filters.user_id?(filters.user_id==='company'?{user_id:'company'}:null):[{user_id:'company'}];
      if(table==='mei_company_auditors')data=filters.user_id?(filters.user_id.startsWith('audit')?{user_id:filters.user_id}:null):[{user_id:'audit1'},{user_id:'audit2'}];
      if(table==='mei_invoices')data={invoice_number:'123',issue_date:'2026-11-01'};
@@ -83,7 +84,21 @@ export async function runEmailTests(){
   assert.deepEqual(result.sent.map(x=>x.to[0]),addresses);checks++;
   check(result.sent.every(x=>x.from===core.MAIL_FROM),'Remetente fixo');
   check(result.payload.results.every(x=>x.status==='sent'),'Envio registrado');
+  if(event==='sent_to_payment'){
+   const href=`https://eversonbnu19.github.io/MEI/?aba=fechamentos&amp;fechamento=${closureId}`;
+   check(result.sent.every(x=>x.html.includes(`<a href="${href}">Abrir fechamento e NFSe</a>`)&&!x.attachments),'Auditoria recebe o link do fechamento, sem anexo');
+   check(result.calls.some(x=>x.value?.status==='sent'&&x.value.provider_message_id==='provider-id'),'Aceite do provedor registrado na trilha');
+  }
  }
+ const paymentBody={event:'sent_to_payment',closure_id:closureId};
+ const customPayment=await invoke(paymentBody,{custom:true});
+ check(customPayment.sent[0].subject==='Personalizado Auditor A'&&customPayment.sent[0].html.includes('2.500,00')&&customPayment.sent[0].html.includes('fechamento='+closureId),'Modelo personalizado preservado, com link acrescentado');
+ const prematurePayment=await invoke(paymentBody,{closureStatus:'invoice_received'});
+ check(prematurePayment.status===409&&prematurePayment.sent.length===0,'Aviso de pagamento bloqueado antes do encaminhamento');
+ const paidPayment=await invoke(paymentBody,{closureStatus:'paid'});
+ check(paidPayment.sent.length===2,'Aviso continua disponível para fechamento pago');
+ const paymentExample=core.renderTemplate({subject:'Assunto',body:'{{ link_fechamento_nfse }}'},core.EXAMPLE,{paymentLink:true});
+ check(paymentExample.html.match(/<a /g)?.length===1,'Campo explícito renderiza um único link no modelo');
  const sequence=await invoke({event:'invoice_sent',closure_id:'closure'},{caller:'mei',sequenceAlert:true});
  check(sequence.sent.length===2&&sequence.sent[0].to[0]==='company@example.com'&&sequence.sent[1].to[0]==='company@example.com','Alerta de sequência enviado ao contratante');
  check(sequence.sent[1].html.includes('121')&&sequence.sent[1].html.includes('122')&&sequence.sent[1].html.includes('122'),'Alerta contém NFSe anterior, atual e esperada');

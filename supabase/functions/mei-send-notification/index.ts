@@ -1,5 +1,5 @@
 import { contentFor, sendMail, definition, renderTemplate } from '../_shared/email.ts';
-import {EXAMPLE,validateTemplate} from '../../../mei-audit-web/email-core.mjs';
+import {EXAMPLE,paymentClosureUrl,validateTemplate} from '../../../mei-audit-web/email-core.mjs';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 
 const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, x-client-info, apikey, content-type'};
@@ -33,7 +33,7 @@ Deno.serve(async request=>{
       if(reserveError)return json({error:reserveError.message},reserveError.code==='42501'?403:429);
       if(!user.email) return json({error:'Seu acesso não possui e-mail confirmado'},400);
       try{
-        const rendered=renderTemplate({subject:body.subject,body:body.body},EXAMPLE);
+        const rendered=renderTemplate({subject:body.subject,body:body.body},EXAMPLE,{paymentLink:body.event==='sent_to_payment'});
         const payload=await sendMail(user.email,{...rendered,subject:'[TESTE] '+rendered.subject});
         const {error:logError}=await admin.from('mei_email_tests').update({status:'sent',provider_message_id:payload.id||null}).eq('id',testId);
         if(logError)throw logError;
@@ -76,6 +76,8 @@ Deno.serve(async request=>{
       ? Boolean(isAuditor)
       : event==='invoice_sent'&&closure.mei_id===user.id;
   if(!authorized) return json({error:'Evento não autorizado'},403);
+  const paymentLink=event==='sent_to_payment';
+  if(paymentLink&&!['sent_to_payment','paid'].includes(closure.status)) return json({error:'Fechamento ainda não encaminhado para pagamento'},409);
 
   const {data:invoice}=await admin.from('mei_invoices').select('invoice_number,issue_date').eq('closure_id',closure.id).maybeSingle();
   const {data:companyMembers}=await admin.from('mei_company_users').select('user_id').eq('company_id',closure.company_id);
@@ -117,7 +119,7 @@ Deno.serve(async request=>{
     }
     const contract=(closure.mei_contracts as {code?:string,service?:string}|null)||{};
     const {data:sequenceAlert}=event==='invoice_sequence_alert'?await admin.from('mei_invoice_sequence_alerts').select('previous_number,current_number,expected_numeric,created_at').eq('closure_id',closure.id).maybeSingle():{data:null};
-    const rendered=renderTemplate(template,{nome_destino:recipientName,nome_origem:profile.name||profile.email,periodo_inicio:formatDate(closure.period_start),periodo_fim:formatDate(closure.period_end),contrato_codigo:contract.code||'—',contrato_servico:contract.service||'—',valor_total:new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(closure.total_value||0)),numero_nfse:invoice?.invoice_number||'—',data_emissao:invoice?.issue_date?formatDate(invoice.issue_date):'—',status:definition(event!,recipientRole)?.label||closure.status,nome_empresa:company?.name||'—',nfse_anterior:sequenceAlert?.previous_number||'—',nfse_atual:sequenceAlert?.current_number||invoice?.invoice_number||'—',nfse_esperada:sequenceAlert?.expected_numeric==null?'não identificável':String(sequenceAlert.expected_numeric),data_envio:sequenceAlert?.created_at?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(sequenceAlert.created_at)):new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date())});
+    const rendered=renderTemplate(template,{...(paymentLink?{link_fechamento_nfse:paymentClosureUrl(closure.id)}:{}),nome_destino:recipientName,nome_origem:profile.name||profile.email,periodo_inicio:formatDate(closure.period_start),periodo_fim:formatDate(closure.period_end),contrato_codigo:contract.code||'—',contrato_servico:contract.service||'—',valor_total:new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(closure.total_value||0)),numero_nfse:invoice?.invoice_number||'—',data_emissao:invoice?.issue_date?formatDate(invoice.issue_date):'—',status:definition(event!,recipientRole)?.label||closure.status,nome_empresa:company?.name||'—',nfse_anterior:sequenceAlert?.previous_number||'—',nfse_atual:sequenceAlert?.current_number||invoice?.invoice_number||'—',nfse_esperada:sequenceAlert?.expected_numeric==null?'não identificável':String(sequenceAlert.expected_numeric),data_envio:sequenceAlert?.created_at?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(sequenceAlert.created_at)):new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date())},{paymentLink});
     try{
       const payload=await sendMail(person.email,rendered);
       await admin.from('mei_notifications').update({status:'sent',sent_at:new Date().toISOString(),updated_at:new Date().toISOString(),provider_message_id:payload.id||null}).eq('id',notification!.id);

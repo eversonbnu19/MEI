@@ -1,5 +1,5 @@
-const CACHE='gestao-contratos-v41';
-const RELEASE_QUERY='?v=41';
+const CACHE='gestao-contratos-v42';
+const RELEASE_QUERY='?v=42';
 const SCOPE=new URL(self.registration.scope);
 const INDEX=new URL('./index.html',SCOPE).href;
 const ASSETS=new Set([
