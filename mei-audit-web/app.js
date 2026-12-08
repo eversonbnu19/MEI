@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=41';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=42';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 const app = document.querySelector('#app');
@@ -181,7 +181,7 @@ async function renderCompany(){
   if(emailOwner?.user_id===profile.id) tabs.push(['configuracoes','Configurações']);
   if(tab==='configuracoes'){
     if(emailOwner?.user_id!==profile.id) throw new Error('Somente a Empresa principal pode acessar Configurações.');
-    const {mountSettings}=await import(new URL('./settings-home.js?v=41',window.location.href).href);
+    const {mountSettings}=await import(new URL('./settings-home.js?v=42',window.location.href).href);
     return mountSettings({sb,cid,shell,tabs});
   }
   if(tab==='usuarios') return companyUsers(tabs,cid);
@@ -191,7 +191,7 @@ async function renderCompany(){
   const people=await sb.rpc('mei_company_people',{p_company:cid});
   shell(`<div class="grid"><div class="card kpi"><small>Usuários vinculados</small><strong>${people.data?.length||0}</strong></div><div class="card kpi"><small>Contratos</small><strong>${cs.length}</strong></div><div class="card kpi"><small>Aguardando NF</small><strong>${cl.filter(x=>x.status==='awaiting_invoice').length}</strong></div><div class="card kpi"><small>Total fechado</small><strong>${brl(cl.reduce((s,x)=>s+Number(x.total_value),0))}</strong></div></div><div class="card"><h2>Fluxo seguro de cadastro</h2><p>1. A empresa é o cadastro principal.</p><p>2. A empresa envia convites por e-mail para MEIs e Auditoria.</p><p>3. Cada convidado aceita o convite e passa a enxergar somente os dados desta empresa.</p></div>`,tabs);
   if(emailOwner?.user_id===profile.id){
-    try{const {mountPendingReminder}=await import(new URL('./closure-reminders.js?v=41',window.location.href).href);await mountPendingReminder({sb,cid});}catch(e){console.warn('Aviso de fechamento indisponível',e);}
+    try{const {mountPendingReminder}=await import(new URL('./closure-reminders.js?v=42',window.location.href).href);await mountPendingReminder({sb,cid});}catch(e){console.warn('Aviso de fechamento indisponível',e);}
   }
 }
 async function companyUsers(tabs,cid){
@@ -228,7 +228,12 @@ async function companyClosures(tabs,cid){
   const {data:sequenceAlerts,error:sequenceError}=await sb.from('mei_invoice_sequence_alerts').select('*').eq('company_id',cid).order('created_at',{ascending:false});if(sequenceError)throw sequenceError;
   const pendingSequence=(sequenceAlerts||[]).filter(a=>a.status==='pending');
   const alertHtml=pendingSequence.length?`<div class="card"><h2>Alertas de NFSe sequencial</h2><p class="meta">A NFSe foi recebida normalmente, mas a numeração ficou em sequência direta à última nota do mesmo prestador.</p>${pendingSequence.map(a=>`<section class="notice"><b>Atenção: NFSe sequencial à anterior</b><p>Anterior: <b>${esc(a.previous_number||'não identificada')}</b> • Atual: <b>${esc(a.current_number)}</b> • Sequência identificada: <b>${a.expected_numeric??'não identificável'}</b></p><div class="actions"><button class="sec" data-seq-validate="${a.id}">Validar</button><button class="sec" data-seq-justify="${a.id}">Justificar</button></div></section>`).join('')}</div>`:'';
-  let html=alertHtml+`<div class="card"><h2>Fechar período</h2><div class="field"><label>Contrato</label><select id="closeContract">${cs.map(c=>`<option value="${c.id}">${esc(c.code)} — ${esc(c.service)}</option>`).join('')}</select></div><div class="two"><div class="field"><label>Início</label><input id="closeStart" type="date"></div><div class="field"><label>Fim</label><input id="closeEnd" type="date"></div></div><button class="pri" id="closeBtn">Fechar período</button></div><div class="card"><h2>Fechamentos</h2>${cls.map(c=>{const i=invs.find(x=>x.closure_id===c.id);return `<section class="card"><b>${c.period_start} a ${c.period_end}</b><p>${brl(c.total_value)} • ${c.status}</p>${i?`<p>NF ${esc(i.invoice_number)} <button class="sec" data-download="${i.id}" data-path="${esc(i.storage_path)}" data-closure="${c.id}">Baixar NF</button></p>`:'<p class="meta">Aguardando NF do MEI.</p>'}${['invoice_sent','invoice_received'].includes(c.status)?`<button class="pri" data-pay="${c.id}">Encaminhar p/ pagamento</button>`:''}</section>`}).join('')||'<p class="meta">Nenhum fechamento.</p>'}</div>`;
+  let html=alertHtml+`<div class="card"><h2>Fechar período</h2><div class="field"><label>Contrato</label><select id="closeContract">${cs.map(c=>`<option value="${c.id}">${esc(c.code)} — ${esc(c.service)}</option>`).join('')}</select></div><div class="two"><div class="field"><label>Início</label><input id="closeStart" type="date"></div><div class="field"><label>Fim</label><input id="closeEnd" type="date"></div></div><button class="pri" id="closeBtn">Fechar período</button></div><div class="card"><h2>Fechamentos</h2>${cls.map(c=>{
+    const i=invs.find(x=>x.closure_id===c.id);
+    const canPay=['invoice_sent','invoice_received'].includes(c.status);
+    const hasNumber=Boolean(i?.invoice_number?.trim());
+    return `<section class="card"><b>${c.period_start} a ${c.period_end}</b><p>${brl(c.total_value)} • ${c.status}</p>${i?`<p>NF ${esc(i.invoice_number)} <button class="sec" data-download="${i.id}" data-path="${esc(i.storage_path)}" data-closure="${c.id}">Baixar NF</button></p>`:'<p class="meta">Aguardando NF do MEI.</p>'}${canPay?`<button class="pri" data-pay="${c.id}" ${hasNumber?'':'disabled'}>Encaminhar p/ pagamento</button>${hasNumber?'':'<p class="meta">A NFSe precisa ter um número registrado para encaminhar o pagamento.</p>'}`:''}</section>`;
+  }).join('')||'<p class="meta">Nenhum fechamento.</p>'}</div>`;
   shell(html,tabs);
   document.querySelector('#closeBtn').onclick=async()=>{try{const contract=document.querySelector('#closeContract')?.value;const start=document.querySelector('#closeStart')?.value;const end=document.querySelector('#closeEnd')?.value;if(!contract||!start||!end)throw new Error('Informe contrato e período.');const{error}=await sb.rpc('mei_close_period',{p_contract:contract,p_start:start,p_end:end});if(error)throw error;toast('Período fechado');render()}catch(e){toast(e.message)}};
   document.querySelectorAll('[data-download]').forEach(b=>b.onclick=async()=>{try{const{data,error}=await sb.storage.from('mei-invoices').createSignedUrl(b.dataset.path,60);if(error)throw error;window.open(data.signedUrl,'_blank');await sb.rpc('mei_mark_invoice_received',{p_closure:b.dataset.closure});render()}catch(e){toast(e.message)}});
@@ -245,6 +250,8 @@ async function auditorCompany(){
 }
 async function renderAudit(){
   const tabs=[['inicio','Visão geral'],['execucoes','Execuções'],['acessos','Acessos'],['fechamentos','Fechamentos']];
+  const paymentId=new URLSearchParams(location.search).get('fechamento');
+  if(tab==='fechamentos'&&paymentId!==null) return auditPaymentClosure(tabs,paymentId);
   const cid=await auditorCompany();
   if(tab==='execucoes') return auditExecutions(tabs,cid);
   if(tab==='acessos') return auditAccess(tabs,cid);
@@ -267,6 +274,40 @@ async function auditAccess(tabs,cid){
 async function auditClosures(tabs,cid){
   const cls=await q('mei_closures',{eq:{company_id:cid},order:'closed_at'}), invs=await q('mei_invoices');
   shell(`<div class="card"><h2>Fechamentos</h2><div class="table"><table><tr><th>Período</th><th>Modelo</th><th>Valor</th><th>Status</th><th>NF</th></tr>${cls.map(c=>{const i=invs.find(x=>x.closure_id===c.id);return `<tr><td>${c.period_start} a ${c.period_end}</td><td>${c.model}</td><td>${brl(c.total_value)}</td><td>${c.status}</td><td>${i?esc(i.invoice_number):'—'}</td></tr>`}).join('')}</table></div></div>`,tabs);
+}
+
+async function auditPaymentClosure(tabs,id){
+  const back='<p><a href="./?aba=fechamentos">Todos os fechamentos</a></p>';
+  const show=content=>shell(`<section class="card"><h2>Fechamento e NFSe</h2>${content}${back}</section>`,tabs);
+  const unavailable='<p class="meta">Fechamento indisponível para este acesso.</p>';
+  if(!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) return show(unavailable);
+
+  const memberships=await q('mei_company_auditors',{eq:{user_id:profile.id}});
+  if(!memberships.length) return show(unavailable);
+  const {data:closure,error}=await sb.from('mei_closures')
+    .select('period_start,period_end,total_value,status,mei_contracts(code)')
+    .eq('id',id).in('company_id',memberships.map(row=>row.company_id))
+    .in('status',['sent_to_payment','paid']).maybeSingle();
+  if(error) throw error;
+  if(!closure) return show(unavailable);
+
+  const {data:invoice,error:invoiceError}=await sb.from('mei_invoices')
+    .select('invoice_number,storage_path').eq('closure_id',id).maybeSingle();
+  if(invoiceError) throw invoiceError;
+  show(`<p>Contrato: <b>${esc(closure.mei_contracts?.code||'—')}</b></p>
+    <p>Período: ${esc(closure.period_start)} a ${esc(closure.period_end)}</p>
+    <p>Valor: ${brl(closure.total_value)}</p><p>NFSe: ${esc(invoice?.invoice_number||'—')}</p>
+    ${invoice?.storage_path?'<button class="sec" id="openPaymentInvoice">Abrir NFSe</button>':'<p class="meta">Arquivo da NFSe indisponível.</p>'}`);
+  const button=document.querySelector('#openPaymentInvoice');
+  if(button) button.onclick=async()=>{
+    button.disabled=true;
+    try{
+      const {data,error}=await sb.storage.from('mei-invoices').createSignedUrl(invoice.storage_path,120);
+      if(error) throw error;
+      window.open(data.signedUrl,'_blank','noopener');
+    }catch(error){toast(error.message);}
+    finally{button.disabled=false;}
+  };
 }
 
 const {data:{session}}=await sb.auth.getSession();

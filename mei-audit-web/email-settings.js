@@ -1,4 +1,4 @@
-import {CATALOG,FIELDS,EXAMPLE,escapeHtml as esc,warnings,validateTemplate,renderTemplate} from './email-core.mjs?v=41';
+import {CATALOG,FIELDS,EXAMPLE,escapeHtml as esc,warnings,validateTemplate,renderTemplate} from './email-core.mjs?v=42';
 const roles={company:'Empresa',mei:'MEI',auditor:'Auditoria'};
 export async function mountEmailSettings({sb,cid,shell,tabs}){
  const {data:owner,error:ownerError}=await sb.from('mei_email_owners').select('user_id').eq('company_id',cid).maybeSingle();
@@ -52,7 +52,7 @@ export async function mountEmailSettings({sb,cid,shell,tabs}){
     if(action==='restore'&&!confirm('Restaurar e salvar a mensagem padrão deste modelo? O conteúdo atual será registrado no histórico.'))return;
     if(action!=='restore')validateTemplate(subject.value,body.value);
     if(action==='preview'){
-     const rendered=renderTemplate({subject:subject.value,body:body.value},EXAMPLE);
+     const rendered=renderTemplate({subject:subject.value,body:body.value},EXAMPLE,{paymentLink:model.event==='sent_to_payment'});
      card.querySelector('.email-preview-subject').textContent=rendered.subject;
      card.querySelector('iframe').srcdoc='<!doctype html><meta charset="utf-8">'+rendered.html;
      card.querySelector('.email-preview').hidden=false;status.textContent='Prévia atualizada com dados fictícios.';return;

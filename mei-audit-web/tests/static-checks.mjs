@@ -194,3 +194,52 @@ for(const url of ['version.json?ts=123','boot.js?v=38','../other/index.html']){
   events.fetch({request:new Request(new URL(url,scope)),respondWith:()=>assert.fail('Cache fora da versão ou escopo')});
 }
 console.log('OK - migração de cache, recarga única e ativação do service worker.');
+
+const closureId='c46e562e-125c-4d27-b052-b7b77bc89783';
+const paymentUrl=scope+'?aba=fechamentos&fechamento='+closureId;
+const paymentUpgrade=await runReleaseCheck({legacy:true,href:paymentUrl});
+assert.equal(new URL(paymentUpgrade.navigations[0]).searchParams.get('fechamento'),closureId);
+
+const paymentDetail=app.slice(app.indexOf('async function auditPaymentClosure('),app.indexOf('const {data:{session}}=await sb.auth.getSession();',app.indexOf('async function auditPaymentClosure(')));
+async function runPaymentDetail({id=closureId,company='empresa-a',status='sent_to_payment'}={}){
+  const result={html:'',reads:[],opened:[]};
+  const button={};
+  const sb={from(table){
+    result.reads.push(table);
+    const filters={};
+    return {
+      select(){return this;},eq(key,value){filters[key]=[value];return this;},in(key,values){filters[key]=values;return this;},
+      async maybeSingle(){
+        const closure={period_start:'2026-10-01',period_end:'2026-10-31',total_value:2500};
+        if(table==='mei_closures'){
+          return {data:filters.id.includes(closureId)&&filters.company_id.includes(company)&&filters.status.includes(status)?closure:null};
+        }
+        assert.ok(filters.closure_id.includes(closureId));
+        return {data:{invoice_number:'123',storage_path:'private/nfse.pdf'}};
+      }
+    };
+  },storage:{from(bucket){
+    assert.equal(bucket,'mei-invoices');
+    return {async createSignedUrl(path,expires){
+      assert.equal(path,'private/nfse.pdf');
+      assert.equal(expires,120);
+      return {data:{signedUrl:'https://example.test/assinada'}};
+    }};
+  }}};
+  await vm.runInNewContext(paymentDetail+';auditPaymentClosure([],id)',{
+    id,sb,profile:{id:'auditor'},q:async()=>[{company_id:'empresa-a'}],esc:String,brl:String,
+    shell:html=>{result.html=html;},document:{querySelector:()=>button},window:{open:url=>result.opened.push(url)}
+  });
+  if(button.onclick) await button.onclick();
+  return result;
+}
+const ownPayment=await runPaymentDetail();
+assert.match(ownPayment.html,/NFSe: 123/);
+assert.deepEqual(ownPayment.opened,['https://example.test/assinada']);
+for(const input of [{company:'empresa-b'},{status:'invoice_received'},{id:'inválido'}]){
+  const denied=await runPaymentDetail(input);
+  assert.match(denied.html,/Fechamento indisponível/);
+  assert.ok(!denied.reads.includes('mei_invoices'));
+  assert.equal(denied.opened.length,0);
+}
+console.log('OK - link preservado na atualização e acesso ao fechamento validado.');
