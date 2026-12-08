@@ -58,8 +58,12 @@ Deno.serve(async request=>{
     return json({notifications:notifications||[]});
   }
 
-  let event=body.event as string|undefined, closureId=body.closure_id as string|undefined;
-  let retryNotification:{email:string,recipient_role:string}|null=null;
+  const manual=body.action==='manual_payment_notice';
+  const manualRequestId=manual?body.request_id:null;
+  if(manual&&profile.role!=='company') return json({error:'Somente a Empresa pode enviar este aviso.'},403);
+  if(manual&&(typeof manualRequestId!=='string'||!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(manualRequestId))) return json({error:'Identificador do envio inválido.'},400);
+  let event=manual?'sent_to_payment':body.event as string|undefined, closureId=body.closure_id as string|undefined;
+  let retryNotification:{email:string,recipient_role:string,manual_request_id?:string|null}|null=null;
   if(body.action==='retry'){
     const {data:previous}=await admin.from('mei_notifications').select('*').eq('id',body.notification_id).single();
     if(!previous) return json({error:'Notificação não localizada'},404);
@@ -76,10 +80,13 @@ Deno.serve(async request=>{
       ? Boolean(isAuditor)
       : event==='invoice_sent'&&closure.mei_id===user.id;
   if(!authorized) return json({error:'Evento não autorizado'},403);
+  if(retryNotification?.manual_request_id) return json({error:'Use Enviar aviso à Auditoria no card do fechamento para repetir o teste.'},409);
   const paymentLink=event==='sent_to_payment';
   if(paymentLink&&!['sent_to_payment','paid'].includes(closure.status)) return json({error:'Fechamento ainda não encaminhado para pagamento'},409);
 
-  const {data:invoice}=await admin.from('mei_invoices').select('invoice_number,issue_date').eq('closure_id',closure.id).maybeSingle();
+  const {data:invoice,error:invoiceError}=await admin.from('mei_invoices').select('invoice_number,issue_date,storage_path').eq('closure_id',closure.id).maybeSingle();
+  if(manual&&invoiceError) throw invoiceError;
+  if(manual&&!invoice?.storage_path) return json({error:'O fechamento precisa ter um arquivo de NFSe.'},409);
   const {data:companyMembers}=await admin.from('mei_company_users').select('user_id').eq('company_id',closure.company_id);
   const {data:auditors}=await admin.from('mei_company_auditors').select('user_id').eq('company_id',closure.company_id);
   const ids=[closure.mei_id,...(companyMembers||[]).map(x=>x.user_id),...(auditors||[]).map(x=>x.user_id)];
@@ -98,8 +105,9 @@ Deno.serve(async request=>{
   const recipients=retryNotification
     ? [recipient].filter(Boolean)
     : event==='sent_to_payment'
-      ? eligiblePeople((auditors||[]).map(x=>x.user_id))
+      ? eligiblePeople((auditors||[]).map(x=>x.user_id)).filter(person=>person.role==='auditor')
       : [recipient].filter(Boolean);
+  if(manual&&!recipients.length) return json({error:'Nenhum destinatário de Auditoria com e-mail cadastrado para esta empresa.'},409);
   const resendKey=Deno.env.get('RESEND_API_KEY');
   if(!resendKey) return json({error:'Serviço de e-mail não configurado'},503);
   const results=[];
@@ -108,9 +116,11 @@ Deno.serve(async request=>{
     const recipientName=person.name||person.email;
     const template=await contentFor(admin,closure.company_id,event!,recipientRole);
     const {data:company}=await admin.from('mei_companies').select('name').eq('id',closure.company_id).single();
-    const attemptResult=await admin.from('mei_notifications').select('attempt').eq('closure_id',closure.id).eq('event',event!).eq('email',person.email).order('attempt',{ascending:false}).limit(1).maybeSingle();
+    const attempts=admin.from('mei_notifications').select('attempt').eq('closure_id',closure.id).eq('event',event!).eq('email',person.email);
+    const attemptResult=await (manual?attempts.not('manual_request_id','is',null):attempts.is('manual_request_id',null)).order('attempt',{ascending:false}).limit(1).maybeSingle();
+    if(attemptResult.error) throw attemptResult.error;
     const attempt=(attemptResult.data?.attempt||0)+1;
-    const {data:notification,error:notificationError}=await admin.from('mei_notifications').insert({closure_id:closure.id,event,recipient_role:recipientRole,email:person.email,attempt,status:'pending'}).select('id').single();
+    const {data:notification,error:notificationError}=await admin.from('mei_notifications').insert({closure_id:closure.id,event,recipient_role:recipientRole,email:person.email,attempt,status:'pending',...(manual?{manual_request_id:manualRequestId,manual_requested_by:user.id}:{})}).select('id').single();
     if(notificationError){
       // Uma solicitação concorrente já registrou/envia este mesmo aviso. Reenvios
       // continuam permitidos porque usam uma linha anterior com status failed.
@@ -121,7 +131,9 @@ Deno.serve(async request=>{
     const {data:sequenceAlert}=event==='invoice_sequence_alert'?await admin.from('mei_invoice_sequence_alerts').select('previous_number,current_number,expected_numeric,created_at').eq('closure_id',closure.id).maybeSingle():{data:null};
     const rendered=renderTemplate(template,{...(paymentLink?{link_fechamento_nfse:paymentClosureUrl(closure.id)}:{}),nome_destino:recipientName,nome_origem:profile.name||profile.email,periodo_inicio:formatDate(closure.period_start),periodo_fim:formatDate(closure.period_end),contrato_codigo:contract.code||'—',contrato_servico:contract.service||'—',valor_total:new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(closure.total_value||0)),numero_nfse:invoice?.invoice_number||'—',data_emissao:invoice?.issue_date?formatDate(invoice.issue_date):'—',status:definition(event!,recipientRole)?.label||closure.status,nome_empresa:company?.name||'—',nfse_anterior:sequenceAlert?.previous_number||'—',nfse_atual:sequenceAlert?.current_number||invoice?.invoice_number||'—',nfse_esperada:sequenceAlert?.expected_numeric==null?'não identificável':String(sequenceAlert.expected_numeric),data_envio:sequenceAlert?.created_at?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(sequenceAlert.created_at)):new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date())},{paymentLink});
     try{
-      const payload=await sendMail(person.email,rendered);
+      const payload=manual
+        ? await sendMail(person.email,{...rendered,subject:'[TESTE] '+rendered.subject},`mei-manual-notice/${notification!.id}`)
+        : await sendMail(person.email,rendered);
       await admin.from('mei_notifications').update({status:'sent',sent_at:new Date().toISOString(),updated_at:new Date().toISOString(),provider_message_id:payload.id||null}).eq('id',notification!.id);
       results.push({email:person.email,status:'sent'});
     }catch(error){

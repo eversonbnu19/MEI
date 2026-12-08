@@ -35,17 +35,17 @@ export async function runEmailTests(){
   const admin={auth:{admin:{generateLink:async args=>{calls.push({generateLink:args});return {data:{user:{id:'invited'},properties:{action_link:'https://example.com/secure-invite'}},error:null};}}},from(table){
    let filters={},operation='select',value;
    const query={
-    select(){return query},eq(k,v){filters[k]=v;return query},in(){return query},order(){return query},limit(){return query},
+    select(){return query},eq(k,v){filters[k]=v;return query},in(){return query},is(){return query},not(){return query},order(){return query},limit(){return query},
     upsert(v){operation='insert';value=v;return query},insert(v){operation='insert';value=v;return query},update(v){operation='update';value=v;return query},
     single(){return query},maybeSingle(){return query},
     then(resolve,reject){
      calls.push({table,operation,filters:{...filters},value});
      let data=null,error=null;
      if(table==='mei_profiles')data=filters.id?people.find(p=>p.id===filters.id):people;
-     if(table==='mei_closures')data={id:closureId,company_id:'cid',mei_id:'mei',period_start:'2026-10-01',period_end:'2026-10-31',total_value:2500,status:options.closureStatus||(body.event==='sent_to_payment'?'sent_to_payment':'awaiting_invoice'),mei_contracts:{code:'CT-001',service:'Serviço'}};
+     if(table==='mei_closures')data={id:closureId,company_id:'cid',mei_id:'mei',period_start:'2026-10-01',period_end:'2026-10-31',total_value:2500,status:options.closureStatus||(body.event==='sent_to_payment'||body.action==='manual_payment_notice'?'sent_to_payment':'awaiting_invoice'),mei_contracts:{code:'CT-001',service:'Serviço'}};
      if(table==='mei_company_users')data=filters.user_id?(filters.user_id==='company'?{user_id:'company'}:null):[{user_id:'company'}];
-     if(table==='mei_company_auditors')data=filters.user_id?(filters.user_id.startsWith('audit')?{user_id:filters.user_id}:null):[{user_id:'audit1'},{user_id:'audit2'}];
-     if(table==='mei_invoices')data={invoice_number:'123',issue_date:'2026-11-01'};
+     if(table==='mei_company_auditors')data=filters.user_id?(filters.user_id.startsWith('audit')?{user_id:filters.user_id}:null):options.noAuditors?[]:[{user_id:'audit1'},{user_id:'audit2'}];
+     if(table==='mei_invoices')data={invoice_number:'123',issue_date:'2026-11-01',storage_path:options.noInvoice?null:'private/invoice.pdf'};
      if(table==='mei_companies')data={name:'Empresa Teste'};
      if(table==='mei_email_owners')data={user_id:'company'};
      if(table==='mei_invoice_sequence_alerts')data=options.sequenceAlert?{previous_number:'121',current_number:'122',expected_numeric:122,created_at:'2026-11-01T12:30:00Z',status:'pending'}:null;
@@ -99,6 +99,20 @@ export async function runEmailTests(){
  check(paidPayment.sent.length===2,'Aviso continua disponível para fechamento pago');
  const paymentExample=core.renderTemplate({subject:'Assunto',body:'{{ link_fechamento_nfse }}'},core.EXAMPLE,{paymentLink:true});
  check(paymentExample.html.match(/<a /g)?.length===1,'Campo explícito renderiza um único link no modelo');
+ const requestId='a8233711-44a7-42e9-91be-e27bae2de677';
+ const manualBody={action:'manual_payment_notice',closure_id:closureId,request_id:requestId,event:'erp_posted',to:'intruso@example.com'};
+ const manual=await invoke(manualBody,{custom:true});
+ assert.deepEqual(manual.sent.map(message=>message.to[0]),['a@example.com','b@example.com']);checks++;
+ check(manual.sent.every(message=>message.subject.startsWith('[TESTE] Personalizado')&&message.html.includes('fechamento='+closureId)&&!message.attachments),'Aviso manual usa o modelo da Auditoria, com link e indicação de teste');
+ check(manual.calls.filter(call=>call.value?.manual_requested_by==='company'&&call.value.manual_request_id===requestId&&call.value.event==='sent_to_payment').length===2,'Autor e identificador registrados por destinatário');
+ const manualDuplicate=await invoke(manualBody,{duplicate:true});
+ check(manualDuplicate.sent.length===0&&manualDuplicate.payload.results.every(row=>row.status==='skipped'),'A mesma solicitação manual não é enviada novamente');
+ const manualFailed=await invoke(manualBody,{providerFail:true});
+ check(manualFailed.payload.results.every(row=>row.status==='failed')&&manualFailed.calls.some(call=>call.value?.status==='failed'),'Falha de envio do teste é registrada');
+ for(const [options,status] of [[{caller:'audit1'},403],[{closureStatus:'invoice_received'},409],[{noInvoice:true},409],[{noAuditors:true},409]]){
+  const refused=await invoke(manualBody,options);
+  check(refused.status===status&&refused.sent.length===0,'Envio manual recusado sem permissão, liberação, arquivo ou destinatário');
+ }
  const sequence=await invoke({event:'invoice_sent',closure_id:'closure'},{caller:'mei',sequenceAlert:true});
  check(sequence.sent.length===2&&sequence.sent[0].to[0]==='company@example.com'&&sequence.sent[1].to[0]==='company@example.com','Alerta de sequência enviado ao contratante');
  check(sequence.sent[1].html.includes('121')&&sequence.sent[1].html.includes('122')&&sequence.sent[1].html.includes('122'),'Alerta contém NFSe anterior, atual e esperada');
