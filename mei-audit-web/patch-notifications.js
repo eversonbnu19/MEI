@@ -26,7 +26,7 @@ async function addRetryControls(){
   if(!active||document.querySelector('[data-notification-retry]')) return;
   const {data,error}=await sb.functions.invoke('mei-send-notification',{body:{action:'list'}});
   if(error||!data?.notifications?.length) return;
-  const failed=data.notifications.filter(n=>n.status==='failed');
+  const failed=data.notifications.filter(n=>n.status==='failed'&&!n.manual_request_id);
   if(!failed.length) return;
   const host=[...document.querySelectorAll('.card h2')].find(h=>h.textContent.trim()==='Fechamentos')?.closest('.card');
   if(!host) return;

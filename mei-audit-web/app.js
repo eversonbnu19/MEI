@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=42';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=43';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 const app = document.querySelector('#app');
@@ -181,7 +181,7 @@ async function renderCompany(){
   if(emailOwner?.user_id===profile.id) tabs.push(['configuracoes','Configurações']);
   if(tab==='configuracoes'){
     if(emailOwner?.user_id!==profile.id) throw new Error('Somente a Empresa principal pode acessar Configurações.');
-    const {mountSettings}=await import(new URL('./settings-home.js?v=42',window.location.href).href);
+    const {mountSettings}=await import(new URL('./settings-home.js?v=43',window.location.href).href);
     return mountSettings({sb,cid,shell,tabs});
   }
   if(tab==='usuarios') return companyUsers(tabs,cid);
@@ -191,7 +191,7 @@ async function renderCompany(){
   const people=await sb.rpc('mei_company_people',{p_company:cid});
   shell(`<div class="grid"><div class="card kpi"><small>Usuários vinculados</small><strong>${people.data?.length||0}</strong></div><div class="card kpi"><small>Contratos</small><strong>${cs.length}</strong></div><div class="card kpi"><small>Aguardando NF</small><strong>${cl.filter(x=>x.status==='awaiting_invoice').length}</strong></div><div class="card kpi"><small>Total fechado</small><strong>${brl(cl.reduce((s,x)=>s+Number(x.total_value),0))}</strong></div></div><div class="card"><h2>Fluxo seguro de cadastro</h2><p>1. A empresa é o cadastro principal.</p><p>2. A empresa envia convites por e-mail para MEIs e Auditoria.</p><p>3. Cada convidado aceita o convite e passa a enxergar somente os dados desta empresa.</p></div>`,tabs);
   if(emailOwner?.user_id===profile.id){
-    try{const {mountPendingReminder}=await import(new URL('./closure-reminders.js?v=42',window.location.href).href);await mountPendingReminder({sb,cid});}catch(e){console.warn('Aviso de fechamento indisponível',e);}
+    try{const {mountPendingReminder}=await import(new URL('./closure-reminders.js?v=43',window.location.href).href);await mountPendingReminder({sb,cid});}catch(e){console.warn('Aviso de fechamento indisponível',e);}
   }
 }
 async function companyUsers(tabs,cid){
@@ -232,14 +232,44 @@ async function companyClosures(tabs,cid){
     const i=invs.find(x=>x.closure_id===c.id);
     const canPay=['invoice_sent','invoice_received'].includes(c.status);
     const hasNumber=Boolean(i?.invoice_number?.trim());
-    return `<section class="card"><b>${c.period_start} a ${c.period_end}</b><p>${brl(c.total_value)} • ${c.status}</p>${i?`<p>NF ${esc(i.invoice_number)} <button class="sec" data-download="${i.id}" data-path="${esc(i.storage_path)}" data-closure="${c.id}">Baixar NF</button></p>`:'<p class="meta">Aguardando NF do MEI.</p>'}${canPay?`<button class="pri" data-pay="${c.id}" ${hasNumber?'':'disabled'}>Encaminhar p/ pagamento</button>${hasNumber?'':'<p class="meta">A NFSe precisa ter um número registrado para encaminhar o pagamento.</p>'}`:''}</section>`;
+    const canNotify=Boolean(i?.storage_path)&&['sent_to_payment','paid'].includes(c.status);
+    const invoiceActions=i?`<p>NF ${esc(i.invoice_number||'—')}</p><div class="actions">
+      <button class="sec" data-download="${i.id}" data-path="${esc(i.storage_path)}" data-closure="${c.id}">Baixar NF</button>
+      <button class="sec" data-manual-notice="${c.id}" ${canNotify?'':'disabled'}>Enviar aviso à Auditoria</button>
+      </div><p class="meta" data-manual-notice-status role="status">${canNotify?'':i.storage_path?'Disponível após o encaminhamento para pagamento.':'Arquivo da NFSe indisponível.'}</p>`:'<p class="meta">Aguardando NF do MEI.</p>';
+    return `<section class="card"><b>${c.period_start} a ${c.period_end}</b><p>${brl(c.total_value)} • ${c.status}</p>${invoiceActions}${canPay?`<button class="pri" data-pay="${c.id}" ${hasNumber?'':'disabled'}>Encaminhar p/ pagamento</button>${hasNumber?'':'<p class="meta">A NFSe precisa ter um número registrado para encaminhar o pagamento.</p>'}`:''}</section>`;
   }).join('')||'<p class="meta">Nenhum fechamento.</p>'}</div>`;
   shell(html,tabs);
   document.querySelector('#closeBtn').onclick=async()=>{try{const contract=document.querySelector('#closeContract')?.value;const start=document.querySelector('#closeStart')?.value;const end=document.querySelector('#closeEnd')?.value;if(!contract||!start||!end)throw new Error('Informe contrato e período.');const{error}=await sb.rpc('mei_close_period',{p_contract:contract,p_start:start,p_end:end});if(error)throw error;toast('Período fechado');render()}catch(e){toast(e.message)}};
   document.querySelectorAll('[data-download]').forEach(b=>b.onclick=async()=>{try{const{data,error}=await sb.storage.from('mei-invoices').createSignedUrl(b.dataset.path,60);if(error)throw error;window.open(data.signedUrl,'_blank');await sb.rpc('mei_mark_invoice_received',{p_closure:b.dataset.closure});render()}catch(e){toast(e.message)}});
+  document.querySelectorAll('[data-manual-notice]').forEach(button=>button.onclick=()=>sendManualAuditNotice(button));
   document.querySelectorAll('[data-pay]').forEach(b=>b.onclick=async()=>{try{const{error}=await sb.rpc('mei_send_to_payment',{p_closure:b.dataset.pay});if(error)throw error;toast('Encaminhado para pagamento');render()}catch(e){toast(e.message)}});
   document.querySelectorAll('[data-seq-validate]').forEach(b=>b.onclick=async()=>{try{const{error}=await sb.rpc('mei_resolve_invoice_sequence_alert',{p_alert:b.dataset.seqValidate,p_status:'validated',p_reason:null});if(error)throw error;toast('Alerta validado e registrado');render()}catch(e){toast(e.message)}});
   document.querySelectorAll('[data-seq-justify]').forEach(b=>b.onclick=async()=>{const reason=prompt('Informe a justificativa para a divergência da sequência da NFSe:');if(!reason?.trim())return;try{const{error}=await sb.rpc('mei_resolve_invoice_sequence_alert',{p_alert:b.dataset.seqJustify,p_status:'justified',p_reason:reason.trim()});if(error)throw error;toast('Justificativa registrada');render()}catch(e){toast(e.message)}});
+}
+
+async function sendManualAuditNotice(button){
+  if(button.disabled||!confirm('Enviar um e-mail de teste com o link deste fechamento à Auditoria?')) return;
+  const status=button.closest('.card').querySelector('[data-manual-notice-status]');
+  button.disabled=true;
+  status.textContent='Enviando aviso de teste…';
+  try{
+    button.dataset.manualRequest ||= crypto.randomUUID();
+    const {data,error}=await sb.functions.invoke('mei-send-notification',{
+      body:{action:'manual_payment_notice',closure_id:button.dataset.manualNotice,request_id:button.dataset.manualRequest}
+    });
+    if(error){
+      const detail=await error.context?.json?.().catch(()=>null);
+      throw new Error(detail?.error||error.message);
+    }
+    const sent=data.results.filter(result=>result.status==='sent').length;
+    const failed=data.results.filter(result=>result.status==='failed').length;
+    delete button.dataset.manualRequest;
+    status.textContent=sent||failed
+      ? `${sent} de ${sent+failed} avisos aceitos pelo provedor. ${failed?'As falhas foram registradas.':''}`.trim()
+      : 'Este envio de teste já foi registrado.';
+  }catch(error){status.textContent=error.message||'Não foi possível enviar o aviso.';}
+  finally{button.disabled=false;}
 }
 
 

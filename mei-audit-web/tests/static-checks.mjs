@@ -243,3 +243,27 @@ for(const input of [{company:'empresa-b'},{status:'invoice_received'},{id:'invá
   assert.equal(denied.opened.length,0);
 }
 console.log('OK - link preservado na atualização e acesso ao fechamento validado.');
+
+assert.match(app,/Baixar NF<\/button>\s*<button[^>]+data-manual-notice=/,'Aviso manual deve aparecer ao lado do download');
+const manualHandler=app.slice(app.indexOf('async function sendManualAuditNotice('),app.indexOf('async function auditorCompany('));
+const manualStatus={};
+const manualButton={disabled:false,dataset:{manualNotice:closureId},closest:()=>({querySelector:()=>manualStatus})};
+const requests=[];
+const runManualNotice=confirmed=>vm.runInNewContext(manualHandler+';sendManualAuditNotice(button)',{
+  button:manualButton,confirm:()=>confirmed,crypto:{randomUUID:()=>closureId},
+  sb:{functions:{async invoke(name,{body}){
+    assert.equal(name,'mei-send-notification');
+    assert.equal(manualButton.disabled,true);
+    requests.push(body);
+    return {data:{results:[{status:'sent'},{status:'failed'}]}};
+  }}}
+});
+await runManualNotice(false);
+assert.equal(requests.length,0);
+await runManualNotice(true);
+assert.equal(requests[0].action,'manual_payment_notice');
+assert.equal(requests[0].closure_id,closureId);
+assert.equal(requests[0].request_id,closureId);
+assert.match(manualStatus.textContent,/1 de 2 avisos aceitos.*falhas foram registradas/);
+assert.equal(manualButton.disabled,false);
+console.log('OK - acionamento do envio manual e resumo do provedor validados.');

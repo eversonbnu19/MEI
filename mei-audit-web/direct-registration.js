@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=42';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=43';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
 const app=document.querySelector('#app');
