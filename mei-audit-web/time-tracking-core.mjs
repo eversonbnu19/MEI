@@ -32,12 +32,17 @@ export function summarize(rows){
   const total=valid.reduce((s,r)=>s+r.worked_seconds,0);
   const withNotes=valid.filter(r=>r.notes?.length);
   const notes=withNotes.reduce((s,r)=>s+r.notes.length,0);
-  const days=new Map();
+  const days=new Map(),companies=new Map();
   for(const r of valid){
-    const key=localDay(r.started_at)+'|'+r.user_id;
-    const day=days.get(key)||{day:localDay(r.started_at),user_name:r.user_name,seconds:0,notes:0};
+    const key=[localDay(r.started_at),r.user_id,r.client_id||''].join('|');
+    const day=days.get(key)||{day:localDay(r.started_at),user_name:r.user_name,company_name:r.company_name,seconds:0,notes:0};
     day.seconds+=r.worked_seconds;day.notes+=r.notes?.length||0;days.set(key,day);
+    const company=companies.get(r.client_id||'')||{id:r.client_id||'',name:r.company_name,seconds:0};
+    company.seconds+=r.worked_seconds;companies.set(company.id,company);
   }
   return {total,notes,average:notes?withNotes.reduce((s,r)=>s+r.worked_seconds,0)/notes:null,
+    companies:[...companies.values()].sort((a,b)=>b.seconds-a.seconds),
     days:[...days.values()].sort((a,b)=>b.day.localeCompare(a.day))};
 }
+// Aceita o CNPJ numérico e o alfanumérico (14 posições).
+export const formatCnpj=value=>/^[0-9A-Z]{14}$/.test(value||'')?value.replace(/^(.{2})(.{3})(.{3})(.{4})(.{2})$/,'$1.$2.$3/$4-$5'):value||'';

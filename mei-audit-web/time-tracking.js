@@ -1,5 +1,5 @@
-import {escapeHtml as esc} from './email-core.mjs?v=44';
-import {WARN_SECONDS,localDay,clock,duration,monthRange,toLocalInput,fromLocalInput,summarize} from './time-tracking-core.mjs?v=44';
+import {escapeHtml as esc} from './email-core.mjs?v=45';
+import {WARN_SECONDS,localDay,clock,duration,monthRange,toLocalInput,fromLocalInput,summarize,formatCnpj} from './time-tracking-core.mjs?v=45';
 const when=value=>value?new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'}).format(new Date(value)):'—';
 const br=day=>day.split('-').reverse().join('/');
 const noteList=notes=>notes?.length?notes.map(n=>esc(n.number||'sem número')).join(', '):'—';
@@ -34,17 +34,17 @@ export async function mountTimeCard({sb}){
  async function history(){
   const {from,to}=monthRange(localDay(new Date()).slice(0,7));
   const rows=await call(sb,'mei_time_list',{p_from:from,p_to:to});
-  const {total,days}=summarize(rows),todayTotal=days.find(d=>d.day===localDay(new Date()))?.seconds||0;
+  const {total,days}=summarize(rows),todayTotal=days.filter(d=>d.day===localDay(new Date())).reduce((sum,d)=>sum+d.seconds,0);
   const target=card.querySelector('.time-history');
   if(!target)return;
-  target.innerHTML='<p>Hoje: <b>'+duration(todayTotal)+'</b> • No mês: <b>'+duration(total)+'</b></p>'+(rows.length?'<details><summary>Meus períodos do mês</summary><div class="table"><table><thead><tr><th>Início</th><th>Fim</th><th>Tempo</th><th>Notas lançadas</th><th>Situação</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+when(r.started_at)+'</td><td>'+when(r.ended_at)+'</td><td>'+duration(r.worked_seconds)+'</td><td>'+noteList(r.notes)+'</td><td>'+situation(r)+adjusted(r)+'</td></tr>').join('')+'</tbody></table></div></details>':'');
+  target.innerHTML='<p>Hoje: <b>'+duration(todayTotal)+'</b> • No mês: <b>'+duration(total)+'</b></p>'+(rows.length?'<details><summary>Meus períodos do mês</summary><div class="table"><table><thead><tr><th>Empresa</th><th>Início</th><th>Fim</th><th>Tempo</th><th>Notas lançadas</th><th>Situação</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.company_name||'—')+'</td><td>'+when(r.started_at)+'</td><td>'+when(r.ended_at)+'</td><td>'+duration(r.worked_seconds)+'</td><td>'+noteList(r.notes)+'</td><td>'+situation(r)+adjusted(r)+'</td></tr>').join('')+'</tbody></table></div></details>':'');
  }
  function draw(message=''){
   clearInterval(timer);loadedAt=performance.now();
-  const open=state.open;
+  const open=state.open,companies=state.companies||[];
   card.innerHTML='<h2>Controle de tempo</h2>'+(open
-   ?'<div class="clock">'+clock(worked())+'</div><p>'+(open.paused_at?'<b>Pausado</b> desde '+when(open.paused_at)+' • ':'')+'Início: <b>'+when(open.started_at)+'</b></p><div class="notice time-warning" role="alert" hidden><p><b>A contagem passou de 30 minutos sem pausa. Você ainda está trabalhando?</b></p><button class="sec" data-time-confirm>Sim, continuar contando</button></div><div class="actions">'+(open.paused_at?'<button class="pri" data-time="resume">Retomar</button>':'<button class="sec" data-time="pause">Pausar</button>')+'<button class="danger" data-time="stop">Encerrar</button></div>'
-   :'<p class="meta">Inicie ao começar o trabalho e encerre ao terminar. O tempo é usado somente para análise e não altera pagamentos.</p><button class="pri bigbtn" data-time="start">Iniciar</button>')
+   ?'<div class="clock">'+clock(worked())+'</div><p>Empresa: <b>'+esc(open.company_name||'—')+'</b></p><p>'+(open.paused_at?'<b>Pausado</b> desde '+when(open.paused_at)+' • ':'')+'Início: <b>'+when(open.started_at)+'</b></p><div class="notice time-warning" role="alert" hidden><p><b>A contagem passou de 30 minutos sem pausa. Você ainda está trabalhando?</b></p><button class="sec" data-time-confirm>Sim, continuar contando</button></div><div class="actions">'+(open.paused_at?'<button class="pri" data-time="resume">Retomar</button>':'<button class="sec" data-time="pause">Pausar</button>')+'<button class="danger" data-time="stop">Encerrar</button></div>'
+   :'<p class="meta">Inicie ao começar o trabalho e encerre ao terminar. O tempo é usado somente para análise e não altera pagamentos.</p>'+(companies.length>1?'<div class="field"><label for="timeCompany">Empresa</label><select id="timeCompany"><option value="">Selecione a empresa</option>'+companies.map(c=>'<option value="'+esc(c.id||'main')+'">'+esc(c.name)+'</option>').join('')+'</select></div>':'')+'<button class="pri bigbtn" data-time="start">Iniciar</button>')
    +'<p class="time-status" role="status">'+esc(message)+'</p><div class="time-history"></div>';
   card.querySelectorAll('[data-time]').forEach(b=>b.onclick=()=>act(b.dataset.time));
   const confirmButton=card.querySelector('[data-time-confirm]');
@@ -54,9 +54,14 @@ export async function mountTimeCard({sb}){
  }
  async function act(action){
   if(busy)return;
+  const args={p_action:action},select=card.querySelector('#timeCompany');
+  if(action==='start'&&select){
+   if(!select.value){card.querySelector('.time-status').textContent='Selecione a empresa antes de iniciar.';select.focus();return;}
+   if(select.value!=='main')args.p_client=select.value;
+  }
   busy=true;card.querySelectorAll('[data-time]').forEach(b=>b.disabled=true);
   try{
-   state=await call(sb,'mei_time_action',{p_action:action});
+   state=await call(sb,'mei_time_action',args);
    confirmedAt=state.open?.worked_seconds||0;
    draw({start:'Contagem iniciada.',pause:'Contagem pausada.',resume:'Contagem retomada.',stop:'Período encerrado.'}[action]);
   }catch(e){
@@ -69,8 +74,27 @@ export async function mountTimeCard({sb}){
 }
 
 export async function mountTimeSettings({sb,cid,shell,tabs}){
- const people=await call(sb,'mei_time_people',{p_company:cid});
- shell('<section class="card"><h1>Controle de tempo</h1><p>Escolha quem registra início, pausa e fim do trabalho. O tempo é usado somente para análise e não altera pagamentos.</p><p class="meta">MEI com contrato por hora já registra entrada e saída, por isso não precisa deste controle. Avise a pessoa antes de ligar.</p><p id="timeSettingsStatus" role="status"></p>'+(people.length?'<div class="table"><table><thead><tr><th>Usuário</th><th>Perfil</th><th>Situação</th><th>Ação</th></tr></thead><tbody>'+people.map(p=>'<tr><td>'+esc(p.name||'—')+'<br><small>'+esc(p.email)+'</small></td><td>'+(p.role==='auditor'?'Auditoria':'MEI')+'</td><td>'+(!p.eligible?'Sem contrato por peça ativo':p.enabled?'<span class="badge b-ok">Ligado</span>':'<span class="badge">Desligado</span>')+'</td><td>'+(p.eligible||p.enabled?'<button class="'+(p.enabled?'sec':'pri')+'" data-time-user="'+esc(p.user_id)+'" data-enable="'+!p.enabled+'">'+(p.enabled?'Desligar':'Ligar')+'</button>':'')+'</td></tr>').join('')+'</tbody></table></div>':'<p>Nenhum usuário da Auditoria ou MEI cadastrado.</p>')+'</section>',tabs);
+ const [people,clients]=await Promise.all([call(sb,'mei_time_people',{p_company:cid}),call(sb,'mei_time_client_list',{p_company:cid})]);
+ const personName=id=>people.find(p=>p.user_id===id)?.name||'Usuário removido';
+ shell('<section class="card"><h1>Controle de tempo</h1><p>Escolha quem registra início, pausa e fim do trabalho. O tempo é usado somente para análise e não altera pagamentos.</p><p class="meta">MEI com contrato por hora já registra entrada e saída, por isso não precisa deste controle. Avise a pessoa antes de ligar.</p><p id="timeSettingsStatus" role="status"></p>'+(people.length?'<div class="table"><table><thead><tr><th>Usuário</th><th>Perfil</th><th>Situação</th><th>Ação</th></tr></thead><tbody>'+people.map(p=>'<tr><td>'+esc(p.name||'—')+'<br><small>'+esc(p.email)+'</small></td><td>'+(p.role==='auditor'?'Auditoria':'MEI')+'</td><td>'+(!p.eligible?'Sem contrato por peça ativo':p.enabled?'<span class="badge b-ok">Ligado</span>':'<span class="badge">Desligado</span>')+'</td><td>'+(p.eligible||p.enabled?'<button class="'+(p.enabled?'sec':'pri')+'" data-time-user="'+esc(p.user_id)+'" data-enable="'+!p.enabled+'">'+(p.enabled?'Desligar':'Ligar')+'</button>':'')+'</td></tr>').join('')+'</tbody></table></div>':'<p>Nenhum usuário da Auditoria ou MEI cadastrado.</p>')+'</section><section class="card"><h2>Outras empresas atendidas</h2><p>Cadastre outra empresa que você gerencia para separar o tempo dela. Serve somente para análise de tempo: não cria acesso, contratos nem notas.</p><button class="pri" id="newTimeClient">Nova empresa</button><p id="timeClientStatus" role="status"></p>'+(clients.length?'<div class="table"><table><thead><tr><th>Empresa</th><th>Quem registra tempo</th><th>Situação</th><th>Ação</th></tr></thead><tbody>'+clients.map(c=>'<tr><td>'+esc(c.name)+(c.cnpj?'<br><small>'+esc(formatCnpj(c.cnpj))+'</small>':'')+'</td><td>'+(c.user_ids.map(id=>esc(personName(id))).join(', ')||'Ninguém')+'</td><td>'+(c.active?'<span class="badge b-ok">Ativa</span>':'<span class="badge">Inativa</span>')+'</td><td><button class="sec" data-time-client="'+esc(c.id)+'">Editar</button></td></tr>').join('')+'</tbody></table></div>':'<p>Nenhuma outra empresa cadastrada.</p>')+'</section><section class="card" id="timeClientEditor" hidden></section>',tabs);
+ const openClient=client=>{
+  const editor=document.querySelector('#timeClientEditor'),linked=client?.user_ids||[];
+  const options=people.filter(p=>p.eligible||linked.includes(p.user_id));
+  editor.hidden=false;
+  editor.innerHTML='<h2>'+(client?'Editar empresa':'Nova empresa')+'</h2><div class="two"><div class="field"><label for="timeClientName">Nome</label><input id="timeClientName" maxlength="120" value="'+esc(client?.name||'')+'"></div><div class="field"><label for="timeClientCnpj">CNPJ (opcional)</label><input id="timeClientCnpj" maxlength="18" value="'+esc(formatCnpj(client?.cnpj))+'"></div></div><h3>Quem registra tempo para esta empresa</h3>'+(options.map(p=>'<label class="reminder-enable"><input type="checkbox" data-client-user="'+esc(p.user_id)+'" '+(linked.includes(p.user_id)?'checked':'')+'> '+esc(p.name||p.email)+(p.enabled?'':' (controle de tempo desligado)')+'</label>').join('')||'<p>Nenhum usuário disponível.</p>')+(client?'<label class="reminder-enable"><input type="checkbox" id="timeClientActive" '+(client.active?'checked':'')+'> Empresa ativa</label>':'')+'<div class="actions"><button class="pri" data-client-save>Salvar</button><button class="sec" data-client-cancel>Cancelar</button></div><p class="time-status" role="status"></p>';
+  editor.querySelector('[data-client-cancel]').onclick=()=>{editor.hidden=true;editor.replaceChildren();};
+  editor.querySelector('[data-client-save]').onclick=async event=>{
+   const button=event.target;button.disabled=true;
+   try{
+    await call(sb,'mei_time_save_client',{p_company:cid,p_client:client?.id||null,p_name:editor.querySelector('#timeClientName').value,p_cnpj:editor.querySelector('#timeClientCnpj').value,p_active:editor.querySelector('#timeClientActive')?.checked??true,p_users:[...editor.querySelectorAll('[data-client-user]:checked')].map(x=>x.dataset.clientUser)});
+    await mountTimeSettings({sb,cid,shell,tabs});
+    document.querySelector('#timeClientStatus').textContent='Empresa salva.';
+   }catch(e){button.disabled=false;editor.querySelector('.time-status').textContent=e.message||String(e);}
+  };
+  editor.scrollIntoView({behavior:'smooth',block:'start'});
+ };
+ document.querySelector('#newTimeClient').onclick=()=>openClient(null);
+ document.querySelectorAll('[data-time-client]').forEach(b=>b.onclick=()=>openClient(clients.find(c=>c.id===b.dataset.timeClient)));
  document.querySelectorAll('[data-time-user]').forEach(b=>b.onclick=async()=>{
   b.disabled=true;
   const enabled=b.dataset.enable==='true';
@@ -82,19 +106,25 @@ export async function mountTimeSettings({sb,cid,shell,tabs}){
  });
 }
 
-export async function mountTimeReport({sb,cid,shell,tabs,month=localDay(new Date()).slice(0,7),message=''}){
+export async function mountTimeReport({sb,cid,shell,tabs,month=localDay(new Date()).slice(0,7),company='',message=''}){
  const {from,to}=monthRange(month);
- const rows=await call(sb,'mei_time_list',{p_from:from,p_to:to,p_company:cid});
- const s=summarize(rows);
+ const [allRows,clients,{data:main,error}]=await Promise.all([call(sb,'mei_time_list',{p_from:from,p_to:to,p_company:cid}),call(sb,'mei_time_client_list',{p_company:cid}),sb.from('mei_companies').select('name').eq('id',cid).maybeSingle()]);
+ if(error)throw error;
+ const companies=[{id:'main',name:main?.name||'Empresa principal'},...clients];
+ const rows=allRows.filter(r=>!company||(r.client_id||'main')===company);
+ const s=summarize(rows),other=company&&company!=='main';
+ const companyOptions=selected=>companies.map(c=>'<option value="'+esc(c.id)+'" '+(c.id===selected?'selected':'')+'>'+esc(c.name)+'</option>').join('');
  const kpi=(label,value)=>'<div class="card kpi"><small>'+label+'</small><strong>'+value+'</strong></div>';
- shell('<section class="card"><h1>Controle de tempo</h1><p class="meta">Tempo descontadas as pausas, somente para análise. As notas são as marcadas como lançadas no ERP durante cada período, e o tempo por nota é uma média.</p><div class="field"><label for="timeMonth">Mês</label><input type="month" id="timeMonth" value="'+month+'"></div><p id="timeReportStatus" role="status">'+esc(message)+'</p></section><div class="grid">'+kpi('Total no mês',duration(s.total))+kpi('Notas lançadas nos períodos',s.notes)+kpi('Média por nota',s.average===null?'—':duration(s.average))+'</div><section class="card"><h2>Total por dia</h2>'+(s.days.length?'<div class="table"><table><thead><tr><th>Dia</th><th>Usuário</th><th>Tempo</th><th>Notas</th></tr></thead><tbody>'+s.days.map(d=>'<tr><td>'+br(d.day)+'</td><td>'+esc(d.user_name||'—')+'</td><td>'+duration(d.seconds)+'</td><td>'+d.notes+'</td></tr>').join('')+'</tbody></table></div>':'<p>Nenhum período registrado neste mês.</p>')+'</section><section class="card" id="timeEditor" hidden></section>'+(rows.length?'<section class="card"><h2>Períodos</h2><div class="table"><table><thead><tr><th>Usuário</th><th>Início</th><th>Fim</th><th>Pausas</th><th>Tempo</th><th>Notas lançadas</th><th>Média por nota</th><th>Situação</th><th>Ação</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.user_name||'—')+'</td><td>'+when(r.started_at)+'</td><td>'+when(r.ended_at)+'</td><td>'+duration(r.paused_seconds)+'</td><td>'+duration(r.worked_seconds)+'</td><td>'+noteList(r.notes)+'</td><td>'+(r.notes?.length?duration(r.worked_seconds/r.notes.length):'—')+'</td><td>'+situation(r)+adjusted(r)+'</td><td>'+(r.is_voided?'':'<button class="sec" data-time-edit="'+esc(r.id)+'">Corrigir</button>')+'</td></tr>').join('')+'</tbody></table></div></section>':''),tabs);
- const reload=options=>mountTimeReport({sb,cid,shell,tabs,month,...options});
+ shell('<section class="card"><h1>Controle de tempo</h1><p class="meta">Tempo descontadas as pausas, somente para análise. As notas são as marcadas como lançadas no ERP durante cada período, e o tempo por nota é uma média.</p><div class="two"><div class="field"><label for="timeMonth">Mês</label><input type="month" id="timeMonth" value="'+month+'"></div>'+(clients.length?'<div class="field"><label for="timeFilter">Empresa</label><select id="timeFilter"><option value="">Todas</option>'+companyOptions(company)+'</select></div>':'')+'</div><p id="timeReportStatus" role="status">'+esc(message)+'</p></section><div class="grid">'+kpi('Total no mês',duration(s.total))+(other?'':kpi('Notas lançadas nos períodos',s.notes)+kpi('Média por nota',s.average===null?'—':duration(s.average)))+'</div>'+(clients.length&&s.companies.length?'<section class="card"><h2>Total por empresa</h2><div class="table"><table><thead><tr><th>Empresa</th><th>Tempo no mês</th></tr></thead><tbody>'+s.companies.map(c=>'<tr><td>'+esc(c.name||'—')+'</td><td>'+duration(c.seconds)+'</td></tr>').join('')+'</tbody></table></div></section>':'')+'<section class="card"><h2>Total por dia</h2>'+(s.days.length?'<div class="table"><table><thead><tr><th>Dia</th><th>Empresa</th><th>Usuário</th><th>Tempo</th><th>Notas</th></tr></thead><tbody>'+s.days.map(d=>'<tr><td>'+br(d.day)+'</td><td>'+esc(d.company_name||'—')+'</td><td>'+esc(d.user_name||'—')+'</td><td>'+duration(d.seconds)+'</td><td>'+d.notes+'</td></tr>').join('')+'</tbody></table></div>':'<p>Nenhum período registrado neste mês.</p>')+'</section><section class="card" id="timeEditor" hidden></section>'+(rows.length?'<section class="card"><h2>Períodos</h2><div class="table"><table><thead><tr><th>Empresa</th><th>Usuário</th><th>Início</th><th>Fim</th><th>Pausas</th><th>Tempo</th><th>Notas lançadas</th><th>Média por nota</th><th>Situação</th><th>Ação</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.company_name||'—')+'</td><td>'+esc(r.user_name||'—')+'</td><td>'+when(r.started_at)+'</td><td>'+when(r.ended_at)+'</td><td>'+duration(r.paused_seconds)+'</td><td>'+duration(r.worked_seconds)+'</td><td>'+noteList(r.notes)+'</td><td>'+(r.notes?.length?duration(r.worked_seconds/r.notes.length):'—')+'</td><td>'+situation(r)+adjusted(r)+'</td><td>'+(r.is_voided?'':'<button class="sec" data-time-edit="'+esc(r.id)+'">Corrigir</button>')+'</td></tr>').join('')+'</tbody></table></div></section>':''),tabs);
+ const reload=options=>mountTimeReport({sb,cid,shell,tabs,month,company,...options});
  const status=document.querySelector('#timeReportStatus');
  document.querySelector('#timeMonth').onchange=e=>{if(e.target.value)reload({month:e.target.value}).catch(error=>{status.textContent=error.message||String(error);});};
+ const filter=document.querySelector('#timeFilter');
+ if(filter)filter.onchange=()=>reload({company:filter.value}).catch(error=>{status.textContent=error.message||String(error);});
  document.querySelectorAll('[data-time-edit]').forEach(b=>b.onclick=()=>{
   const r=rows.find(x=>x.id===b.dataset.timeEdit),editor=document.querySelector('#timeEditor');
   editor.hidden=false;
-  editor.innerHTML='<h2>Corrigir período</h2><p class="meta">'+esc(r.user_name||'—')+' • horário de Brasília. As pausas já registradas continuam descontadas.</p><div class="two"><div class="field"><label for="timeStart">Início</label><input type="datetime-local" step="1" id="timeStart" value="'+toLocalInput(r.started_at)+'"></div><div class="field"><label for="timeEnd">Fim</label><input type="datetime-local" step="1" id="timeEnd" value="'+toLocalInput(r.ended_at)+'"></div></div><div class="field"><label for="timeReason">Motivo (obrigatório)</label><input id="timeReason"></div><div class="actions"><button class="pri" data-time-save>Salvar correção</button><button class="danger" data-time-void>Anular período</button><button class="sec" data-time-cancel>Cancelar</button></div><p class="time-status" role="status"></p>';
+  editor.innerHTML='<h2>Corrigir período</h2><p class="meta">'+esc(r.user_name||'—')+' • horário de Brasília. As pausas já registradas continuam descontadas.</p><div class="two"><div class="field"><label for="timeStart">Início</label><input type="datetime-local" step="1" id="timeStart" value="'+toLocalInput(r.started_at)+'"></div><div class="field"><label for="timeEnd">Fim</label><input type="datetime-local" step="1" id="timeEnd" value="'+toLocalInput(r.ended_at)+'"></div></div>'+(clients.length?'<div class="field"><label for="timeEditCompany">Empresa</label><select id="timeEditCompany">'+companyOptions(r.client_id||'main')+'</select></div>':'')+'<div class="field"><label for="timeReason">Motivo (obrigatório)</label><input id="timeReason"></div><div class="actions"><button class="pri" data-time-save>Salvar correção</button><button class="danger" data-time-void>Anular período</button><button class="sec" data-time-cancel>Cancelar</button></div><p class="time-status" role="status"></p>';
   const save=async(isVoid)=>{
    const buttons=editor.querySelectorAll('button'),output=editor.querySelector('.time-status');
    try{
@@ -102,8 +132,9 @@ export async function mountTimeReport({sb,cid,shell,tabs,month=localDay(new Date
     if(!reason)throw new Error('Informe o motivo da correção.');
     if(isVoid&&!confirm('Anular este período? Ele deixará de contar nos totais e o registro será mantido no histórico.'))return;
     const start=fromLocalInput(editor.querySelector('#timeStart').value),end=fromLocalInput(editor.querySelector('#timeEnd').value);
+    const target=editor.querySelector('#timeEditCompany')?.value;
     buttons.forEach(x=>x.disabled=true);
-    await call(sb,'mei_time_adjust',{p_session:r.id,p_started_at:start,p_ended_at:end,p_reason:reason,p_void:isVoid});
+    await call(sb,'mei_time_adjust',{p_session:r.id,p_started_at:start,p_ended_at:end,p_reason:reason,p_void:isVoid,...(target?{p_change_client:true,p_client:target==='main'?null:target}:{})});
     await reload({message:isVoid?'Período anulado.':'Período corrigido.'});
    }catch(e){output.textContent=e.message||String(e);buttons.forEach(x=>x.disabled=false);}
   };
