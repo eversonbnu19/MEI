@@ -6,3 +6,5 @@
 
 
 .time-warning{margin:0 0 14px}.time-warning p{margin:0 0 8px}.time-history{margin-top:14px}.time-history summary{cursor:pointer;font-weight:800}
+
+.time-observation{white-space:pre-wrap;overflow-wrap:anywhere;min-width:160px}.time-own-editor{margin-top:14px}#timeObservation,#ownObservation{resize:vertical}

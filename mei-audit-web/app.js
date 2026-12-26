@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=45';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=46';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 const app = document.querySelector('#app');
@@ -131,7 +131,7 @@ async function renderMei(){
   document.querySelectorAll('[data-start]').forEach(b=>b.onclick=async()=>{try{const gps=await requiredGps();const{error}=await sb.rpc('mei_start_hour',{p_contract:b.dataset.start,p_session:sessionId,p_latitude:gps.latitude,p_longitude:gps.longitude,p_accuracy:gps.accuracy});if(error)throw error;toast('Entrada registrada com GPS confirmado');render()}catch(e){toast(e.message)}});
   document.querySelectorAll('[data-end]').forEach(b=>b.onclick=async()=>{try{const gps=await requiredGps();const{error}=await sb.rpc('mei_end_hour',{p_entry:b.dataset.end,p_session:sessionId,p_latitude:gps.latitude,p_longitude:gps.longitude,p_accuracy:gps.accuracy});if(error)throw error;toast('Saída registrada com GPS confirmado');render()}catch(e){toast(e.message)}});
   document.querySelectorAll('[data-piece]').forEach(b=>b.onclick=async()=>{const id=b.dataset.piece;try{const{error}=await sb.rpc('mei_add_piece',{p_contract:id,p_piece_rate:document.querySelector(`#piece_${id}`).value,p_lot:document.querySelector(`#lot_${id}`).value,p_quantity:Number(document.querySelector(`#qty_${id}`).value),p_session:sessionId});if(error)throw error;toast('Produção registrada');render()}catch(e){toast(e.message)}});
-  try{const {mountTimeCard}=await import(new URL('./time-tracking.js?v=45',window.location.href).href);await mountTimeCard({sb});}catch(e){console.warn('Controle de tempo indisponível',e);}
+  try{const {mountTimeCard}=await import(new URL('./time-tracking.js?v=46',window.location.href).href);await mountTimeCard({sb});}catch(e){console.warn('Controle de tempo indisponível',e);}
 }
 async function meiHistory(tabs){
   const month=today().slice(0,7);
@@ -182,21 +182,21 @@ async function renderCompany(){
   if(emailOwner?.user_id===profile.id) tabs.push(['configuracoes','Configurações']);
   if(tab==='configuracoes'){
     if(emailOwner?.user_id!==profile.id) throw new Error('Somente a Empresa principal pode acessar Configurações.');
-    const {mountSettings}=await import(new URL('./settings-home.js?v=45',window.location.href).href);
+    const {mountSettings}=await import(new URL('./settings-home.js?v=46',window.location.href).href);
     return mountSettings({sb,cid,shell,tabs});
   }
   if(tab==='usuarios') return companyUsers(tabs,cid);
   if(tab==='contratos') return companyContracts(tabs,cid);
   if(tab==='fechamentos') return companyClosures(tabs,cid);
   if(tab==='tempo'){
-    const {mountTimeReport}=await import(new URL('./time-tracking.js?v=45',window.location.href).href);
+    const {mountTimeReport}=await import(new URL('./time-tracking.js?v=46',window.location.href).href);
     return mountTimeReport({sb,cid,shell,tabs});
   }
   const cs=await q('mei_contracts',{eq:{company_id:cid}}), cl=await q('mei_closures',{eq:{company_id:cid}});
   const people=await sb.rpc('mei_company_people',{p_company:cid});
   shell(`<div class="grid"><div class="card kpi"><small>Usuários vinculados</small><strong>${people.data?.length||0}</strong></div><div class="card kpi"><small>Contratos</small><strong>${cs.length}</strong></div><div class="card kpi"><small>Aguardando NF</small><strong>${cl.filter(x=>x.status==='awaiting_invoice').length}</strong></div><div class="card kpi"><small>Total fechado</small><strong>${brl(cl.reduce((s,x)=>s+Number(x.total_value),0))}</strong></div></div><div class="card"><h2>Fluxo seguro de cadastro</h2><p>1. A empresa é o cadastro principal.</p><p>2. A empresa envia convites por e-mail para MEIs e Auditoria.</p><p>3. Cada convidado aceita o convite e passa a enxergar somente os dados desta empresa.</p></div>`,tabs);
   if(emailOwner?.user_id===profile.id){
-    try{const {mountPendingReminder}=await import(new URL('./closure-reminders.js?v=45',window.location.href).href);await mountPendingReminder({sb,cid});}catch(e){console.warn('Aviso de fechamento indisponível',e);}
+    try{const {mountPendingReminder}=await import(new URL('./closure-reminders.js?v=46',window.location.href).href);await mountPendingReminder({sb,cid});}catch(e){console.warn('Aviso de fechamento indisponível',e);}
   }
 }
 async function companyUsers(tabs,cid){
@@ -294,7 +294,7 @@ async function renderAudit(){
   const cs=await q('mei_contracts',{eq:{company_id:cid}}), cl=await q('mei_closures',{eq:{company_id:cid}});
   const ppl=await sb.rpc('mei_company_people',{p_company:cid});
   shell(`<div class="grid"><div class="card kpi"><small>MEIs</small><strong>${(ppl.data||[]).filter(x=>x.role==='mei'&&x.status==='active').length}</strong></div><div class="card kpi"><small>Contratos</small><strong>${cs.length}</strong></div><div class="card kpi"><small>Fechamentos</small><strong>${cl.length}</strong></div></div><div class="card"><h2>Escopo da auditoria</h2><p class="meta">Este perfil enxerga somente registros da empresa que enviou o convite.</p></div>`,tabs);
-  try{const {mountTimeCard}=await import(new URL('./time-tracking.js?v=45',window.location.href).href);await mountTimeCard({sb});}catch(e){console.warn('Controle de tempo indisponível',e);}
+  try{const {mountTimeCard}=await import(new URL('./time-tracking.js?v=46',window.location.href).href);await mountTimeCard({sb});}catch(e){console.warn('Controle de tempo indisponível',e);}
 }
 async function auditExecutions(tabs,cid){
   const cs=await q('mei_contracts',{eq:{company_id:cid}}), ids=cs.map(c=>c.id);
