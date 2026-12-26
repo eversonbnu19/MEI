@@ -1,10 +1,11 @@
-const CACHE='gestao-contratos-v43';
-const RELEASE_QUERY='?v=43';
+const CACHE='gestao-contratos-v44';
+const RELEASE_QUERY='?v=44';
 const SCOPE=new URL(self.registration.scope);
 const INDEX=new URL('./index.html',SCOPE).href;
 const ASSETS=new Set([
   'styles.css','entry-guard.js','boot.js','app.js','email-core.mjs',
   'email-settings.js','settings-home.js','closure-reminders.js','closure-reminders-core.mjs',
+  'time-tracking.js','time-tracking-core.mjs',
   'patch-direct-users.js','patch-company-dashboard.js','patch-contract-cancel.js',
   'patch-audit-payment.js','patch-entry-adjustments.js','patch-preclose-review.js',
   'patch-notifications.js','patch-auditor-erp.js','patch-logout-return.js',
