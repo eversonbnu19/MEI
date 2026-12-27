@@ -1,5 +1,6 @@
-import {escapeHtml as esc} from './email-core.mjs?v=46';
-import {WARN_SECONDS,localDay,clock,duration,monthRange,toLocalInput,fromLocalInput,summarize,formatCnpj} from './time-tracking-core.mjs?v=46';
+import {escapeHtml as esc} from './email-core.mjs?v=47';
+import {WARN_SECONDS,localDay,clock,duration,monthRange,toLocalInput,fromLocalInput,summarize,formatCnpj} from './time-tracking-core.mjs?v=47';
+import {readLogo,reportRows,printReport} from './time-report.js?v=47';
 const when=value=>value?new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'}).format(new Date(value)):'—';
 const br=day=>day.split('-').reverse().join('/');
 const noteList=notes=>notes?.length?notes.map(n=>esc(n.number||'sem número')).join(', '):'—';
@@ -16,8 +17,30 @@ async function call(sb,name,args){
  return data;
 }
 
+// Períodos da própria pessoa, com edição. Usado no cartão do MEI e na aba da Auditoria.
+function drawOwnPeriods(sb,target,rows,onSaved,message=''){
+ target.innerHTML='<div class="table"><table><thead><tr><th>Empresa</th><th>Início</th><th>Fim</th><th>Tempo</th><th>Notas lançadas</th><th>Observação</th><th>Situação</th><th>Ação</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.company_name||'—')+'</td><td>'+when(r.started_at)+'</td><td>'+when(r.ended_at)+'</td><td>'+duration(r.worked_seconds)+'</td><td>'+noteList(r.notes)+'</td><td class="time-observation">'+esc(r.observation||'—')+'</td><td>'+situation(r)+adjusted(r)+'</td><td>'+(r.ended_at&&!r.is_voided?'<button class="sec" data-time-own="'+esc(r.id)+'">Editar</button>':'')+'</td></tr>').join('')+'</tbody></table></div><p role="status">'+esc(message)+'</p><div class="time-own-editor"></div>';
+ target.querySelectorAll('[data-time-own]').forEach(b=>b.onclick=()=>edit(rows.find(r=>r.id===b.dataset.timeOwn),target.querySelector('.time-own-editor')));
+ function edit(r,editor){
+  const start=toLocalInput(r.started_at),end=toLocalInput(r.ended_at),locked=r.adjusted_at&&!r.edited_by_user;
+  editor.innerHTML='<h3>Editar período</h3><p class="meta">'+(locked?'A Empresa já corrigiu este horário. Você pode alterar somente a observação.':'Horário de Brasília. As pausas já registradas continuam descontadas. A Empresa vê o horário original.')+'</p><div class="two"><div class="field"><label for="ownStart">Início</label><input type="datetime-local" step="1" id="ownStart" value="'+start+'" '+(locked?'disabled':'')+'></div><div class="field"><label for="ownEnd">Fim</label><input type="datetime-local" step="1" id="ownEnd" value="'+end+'" '+(locked?'disabled':'')+'></div></div><div class="field"><label for="ownObservation">Observação</label><textarea id="ownObservation" rows="3" maxlength="1000">'+esc(r.observation||'')+'</textarea></div><div class="actions"><button class="pri" data-own-save>Salvar</button><button class="sec" data-own-cancel>Cancelar</button></div><p class="own-status" role="status"></p>';
+  editor.querySelector('[data-own-cancel]').onclick=()=>editor.replaceChildren();
+  editor.querySelector('[data-own-save]').onclick=async event=>{
+   const button=event.target,newStart=editor.querySelector('#ownStart').value,newEnd=editor.querySelector('#ownEnd').value;
+   button.disabled=true;
+   try{
+    if(!newStart||!newEnd)throw new Error('Informe o início e o fim.');
+    await call(sb,'mei_time_edit',{p_session:r.id,p_started_at:newStart===start?null:fromLocalInput(newStart),p_ended_at:newEnd===end?null:fromLocalInput(newEnd),p_observation:editor.querySelector('#ownObservation').value});
+    await onSaved('Período salvo.');
+   }catch(e){button.disabled=false;editor.querySelector('.own-status').textContent=e.message||String(e);}
+  };
+  editor.scrollIntoView({behavior:'smooth',block:'nearest'});
+ }
+}
+
 // Cartão do próprio usuário (Auditoria ou MEI). Só aparece para quem foi ligado em Configurações.
-export async function mountTimeCard({sb}){
+// Com onChange, os períodos ficam por conta de quem chamou (aba da Auditoria).
+export async function mountTimeCard({sb,onChange}){
  // Guarda a tela de origem: se a pessoa trocar de aba durante a consulta, o cartão não vai para a aba errada.
  const main=document.querySelector('main.wrap');
  let state=await call(sb,'mei_time_status');
@@ -42,23 +65,8 @@ export async function mountTimeCard({sb}){
   const {total,days}=summarize(rows),todayTotal=days.filter(d=>d.day===localDay(new Date())).reduce((sum,d)=>sum+d.seconds,0);
   const target=card.querySelector('.time-history');
   if(!target)return;
-  target.innerHTML='<p>Hoje: <b>'+duration(todayTotal)+'</b> • No mês: <b>'+duration(total)+'</b></p>'+(rows.length?'<details'+(opened?' open':'')+'><summary>Meus períodos do mês</summary><div class="table"><table><thead><tr><th>Empresa</th><th>Início</th><th>Fim</th><th>Tempo</th><th>Notas lançadas</th><th>Observação</th><th>Situação</th><th>Ação</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.company_name||'—')+'</td><td>'+when(r.started_at)+'</td><td>'+when(r.ended_at)+'</td><td>'+duration(r.worked_seconds)+'</td><td>'+noteList(r.notes)+'</td><td class="time-observation">'+esc(r.observation||'—')+'</td><td>'+situation(r)+adjusted(r)+'</td><td>'+(r.ended_at&&!r.is_voided?'<button class="sec" data-time-own="'+esc(r.id)+'">Editar</button>':'')+'</td></tr>').join('')+'</tbody></table></div><p role="status">'+esc(message)+'</p><div class="time-own-editor"></div></details>':'');
-  target.querySelectorAll('[data-time-own]').forEach(b=>b.onclick=()=>edit(rows.find(r=>r.id===b.dataset.timeOwn),target.querySelector('.time-own-editor')));
- }
- function edit(r,editor){
-  const start=toLocalInput(r.started_at),end=toLocalInput(r.ended_at),locked=r.adjusted_at&&!r.edited_by_user;
-  editor.innerHTML='<h3>Editar período</h3><p class="meta">'+(locked?'A Empresa já corrigiu este horário. Você pode alterar somente a observação.':'Horário de Brasília. As pausas já registradas continuam descontadas. A Empresa vê o horário original.')+'</p><div class="two"><div class="field"><label for="ownStart">Início</label><input type="datetime-local" step="1" id="ownStart" value="'+start+'" '+(locked?'disabled':'')+'></div><div class="field"><label for="ownEnd">Fim</label><input type="datetime-local" step="1" id="ownEnd" value="'+end+'" '+(locked?'disabled':'')+'></div></div><div class="field"><label for="ownObservation">Observação</label><textarea id="ownObservation" rows="3" maxlength="1000">'+esc(r.observation||'')+'</textarea></div><div class="actions"><button class="pri" data-own-save>Salvar</button><button class="sec" data-own-cancel>Cancelar</button></div><p class="own-status" role="status"></p>';
-  editor.querySelector('[data-own-cancel]').onclick=()=>editor.replaceChildren();
-  editor.querySelector('[data-own-save]').onclick=async event=>{
-   const button=event.target,newStart=editor.querySelector('#ownStart').value,newEnd=editor.querySelector('#ownEnd').value;
-   button.disabled=true;
-   try{
-    if(!newStart||!newEnd)throw new Error('Informe o início e o fim.');
-    await call(sb,'mei_time_edit',{p_session:r.id,p_started_at:newStart===start?null:fromLocalInput(newStart),p_ended_at:newEnd===end?null:fromLocalInput(newEnd),p_observation:editor.querySelector('#ownObservation').value});
-    await history(true,'Período salvo.');
-   }catch(e){button.disabled=false;editor.querySelector('.own-status').textContent=e.message||String(e);}
-  };
-  editor.scrollIntoView({behavior:'smooth',block:'nearest'});
+  target.innerHTML='<p>Hoje: <b>'+duration(todayTotal)+'</b> • No mês: <b>'+duration(total)+'</b></p>'+(rows.length?'<details'+(opened?' open':'')+'><summary>Meus períodos do mês</summary><div class="time-own-periods"></div></details>':'');
+  if(rows.length)drawOwnPeriods(sb,target.querySelector('.time-own-periods'),rows,text=>history(true,text),message);
  }
  function draw(message=''){
   clearInterval(timer);loadedAt=performance.now();
@@ -73,7 +81,8 @@ export async function mountTimeCard({sb}){
   const observation=card.querySelector('#timeObservation');
   if(observation)observation.oninput=()=>writeDraft(open.id,observation.value);
   if(open){tick();timer=setInterval(tick,1000);}
-  history().catch(e=>console.warn('Histórico de tempo indisponível',e));
+  if(onChange)onChange();
+  else history().catch(e=>console.warn('Histórico de tempo indisponível',e));
  }
  async function act(action){
   if(busy)return;
@@ -99,10 +108,70 @@ export async function mountTimeCard({sb}){
  draw();
 }
 
+export async function mountTimeTab({sb,cid,profile,shell,tabs}){
+ let month=localDay(new Date()).slice(0,7),company='',rows=[],request=0;
+ shell('<div id="timeTabNotice"></div><section class="card" id="timePeriods"><h2>Períodos executados</h2><div class="two"><div class="field"><label for="ownMonth">Mês</label><input type="month" id="ownMonth" value="'+month+'"></div><div class="field"><label for="ownCompany">Empresa</label><select id="ownCompany"></select></div></div><p id="ownTotals"></p><div id="ownPeriodList"></div><div class="actions"><button class="pri" id="printTime" disabled>Imprimir relatório</button></div><p class="time-status" id="printStatus" role="status"></p></section>',tabs);
+ const section=document.querySelector('#timePeriods'),$=selector=>section.querySelector(selector);
+ const [{data:main,error},state]=await Promise.all([sb.from('mei_companies').select('name').eq('id',cid).maybeSingle(),call(sb,'mei_time_status')]);
+ if(error)throw error;
+ if(!section.isConnected)return;
+ const mainName=main?.name||'Empresa principal';
+ const visible=()=>rows.filter(r=>!company||(r.client_id||'main')===company);
+ function draw(message=''){
+  // O filtro junta as empresas que a pessoa atende hoje e as que têm período no mês.
+  const names=new Map([['main',mainName]]);
+  for(const c of state.companies||[])if(c.id)names.set(c.id,c.name);
+  for(const r of rows)if(r.client_id)names.set(r.client_id,r.company_name);
+  if(company&&!names.has(company))company='';
+  $('#ownCompany').innerHTML='<option value="">Todas</option>'+[...names].map(([id,name])=>'<option value="'+esc(id)+'" '+(id===company?'selected':'')+'>'+esc(name)+'</option>').join('');
+  const shown=visible(),s=summarize(shown);
+  $('#ownTotals').innerHTML='Total do mês: <b>'+duration(s.total)+'</b>'+(s.companies.length>1?s.companies.map(c=>' • '+esc(c.name)+': <b>'+duration(c.seconds)+'</b>').join(''):'');
+  if(shown.length)drawOwnPeriods(sb,$('#ownPeriodList'),shown,load,message);
+  else $('#ownPeriodList').innerHTML='<p>Nenhum período neste filtro.</p>';
+  $('#printTime').disabled=!reportRows(shown).length;
+ }
+ async function load(message=''){
+  const current=++request,{from,to}=monthRange(month);
+  const data=await call(sb,'mei_time_list',{p_from:from,p_to:to});
+  if(current!==request||!section.isConnected)return;
+  rows=data;draw(message);
+ }
+ const refresh=()=>load().catch(e=>{if(section.isConnected)$('#printStatus').textContent=e.message||String(e);});
+ $('#ownMonth').onchange=e=>{if(e.target.value){month=e.target.value;refresh();}};
+ $('#ownCompany').onchange=e=>{company=e.target.value;draw();};
+ $('#printTime').onclick=async()=>{
+  const button=$('#printTime'),status=$('#printStatus');
+  button.disabled=true;status.textContent='';
+  try{
+   const logos=await call(sb,'mei_time_logo_list',{p_company:cid}),client=company&&company!=='main'?company:null;
+   await printReport({rows:reportRows(visible()),month,person:profile.name||profile.email,all:!company,
+    company:client?$('#ownCompany').selectedOptions[0].textContent:mainName,logo:logos.find(l=>l.client_id===client)?.logo});
+  }catch(e){status.textContent=e.message||String(e);}
+  finally{button.disabled=false;}
+ };
+ if(state.enabled||state.open)await mountTimeCard({sb,onChange:refresh});
+ else{
+  document.querySelector('#timeTabNotice').innerHTML='<section class="card"><h2>Controle de tempo</h2><p>O controle de tempo não está ligado para você. Peça à Empresa para ligar em Configurações.</p></section>';
+  await refresh();
+ }
+}
+
 export async function mountTimeSettings({sb,cid,shell,tabs}){
- const [people,clients]=await Promise.all([call(sb,'mei_time_people',{p_company:cid}),call(sb,'mei_time_client_list',{p_company:cid})]);
+ const [people,clients,logos,{data:main,error}]=await Promise.all([call(sb,'mei_time_people',{p_company:cid}),call(sb,'mei_time_client_list',{p_company:cid}),call(sb,'mei_time_logo_list',{p_company:cid}),sb.from('mei_companies').select('name').eq('id',cid).maybeSingle()]);
+ if(error)throw error;
+ const logoOf=id=>logos.find(l=>l.client_id===id)?.logo;
  const personName=id=>people.find(p=>p.user_id===id)?.name||'Usuário removido';
- shell('<section class="card"><h1>Controle de tempo</h1><p>Escolha quem registra início, pausa e fim do trabalho. O tempo é usado somente para análise e não altera pagamentos.</p><p class="meta">MEI com contrato por hora já registra entrada e saída, por isso não precisa deste controle. Avise a pessoa antes de ligar.</p><p id="timeSettingsStatus" role="status"></p>'+(people.length?'<div class="table"><table><thead><tr><th>Usuário</th><th>Perfil</th><th>Situação</th><th>Ação</th></tr></thead><tbody>'+people.map(p=>'<tr><td>'+esc(p.name||'—')+'<br><small>'+esc(p.email)+'</small></td><td>'+(p.role==='auditor'?'Auditoria':'MEI')+'</td><td>'+(!p.eligible?'Sem contrato por peça ativo':p.enabled?'<span class="badge b-ok">Ligado</span>':'<span class="badge">Desligado</span>')+'</td><td>'+(p.eligible||p.enabled?'<button class="'+(p.enabled?'sec':'pri')+'" data-time-user="'+esc(p.user_id)+'" data-enable="'+!p.enabled+'">'+(p.enabled?'Desligar':'Ligar')+'</button>':'')+'</td></tr>').join('')+'</tbody></table></div>':'<p>Nenhum usuário da Auditoria ou MEI cadastrado.</p>')+'</section><section class="card"><h2>Outras empresas atendidas</h2><p>Cadastre outra empresa que você gerencia para separar o tempo dela. Serve somente para análise de tempo: não cria acesso, contratos nem notas.</p><button class="pri" id="newTimeClient">Nova empresa</button><p id="timeClientStatus" role="status"></p>'+(clients.length?'<div class="table"><table><thead><tr><th>Empresa</th><th>Quem registra tempo</th><th>Situação</th><th>Ação</th></tr></thead><tbody>'+clients.map(c=>'<tr><td>'+esc(c.name)+(c.cnpj?'<br><small>'+esc(formatCnpj(c.cnpj))+'</small>':'')+'</td><td>'+(c.user_ids.map(id=>esc(personName(id))).join(', ')||'Ninguém')+'</td><td>'+(c.active?'<span class="badge b-ok">Ativa</span>':'<span class="badge">Inativa</span>')+'</td><td><button class="sec" data-time-client="'+esc(c.id)+'">Editar</button></td></tr>').join('')+'</tbody></table></div>':'<p>Nenhuma outra empresa cadastrada.</p>')+'</section><section class="card" id="timeClientEditor" hidden></section>',tabs);
+ shell('<section class="card"><h1>Controle de tempo</h1><p>Escolha quem registra início, pausa e fim do trabalho. O tempo é usado somente para análise e não altera pagamentos.</p><p class="meta">MEI com contrato por hora já registra entrada e saída, por isso não precisa deste controle. Avise a pessoa antes de ligar.</p><p id="timeSettingsStatus" role="status"></p>'+(people.length?'<div class="table"><table><thead><tr><th>Usuário</th><th>Perfil</th><th>Situação</th><th>Ação</th></tr></thead><tbody>'+people.map(p=>'<tr><td>'+esc(p.name||'—')+'<br><small>'+esc(p.email)+'</small></td><td>'+(p.role==='auditor'?'Auditoria':'MEI')+'</td><td>'+(!p.eligible?'Sem contrato por peça ativo':p.enabled?'<span class="badge b-ok">Ligado</span>':'<span class="badge">Desligado</span>')+'</td><td>'+(p.eligible||p.enabled?'<button class="'+(p.enabled?'sec':'pri')+'" data-time-user="'+esc(p.user_id)+'" data-enable="'+!p.enabled+'">'+(p.enabled?'Desligar':'Ligar')+'</button>':'')+'</td></tr>').join('')+'</tbody></table></div>':'<p>Nenhum usuário da Auditoria ou MEI cadastrado.</p>')+'</section><section class="card"><h2>Outras empresas atendidas</h2><p>Cadastre outra empresa que você gerencia para separar o tempo dela. Serve somente para análise de tempo: não cria acesso, contratos nem notas.</p><button class="pri" id="newTimeClient">Nova empresa</button><p id="timeClientStatus" role="status"></p>'+(clients.length?'<div class="table"><table><thead><tr><th>Empresa</th><th>Quem registra tempo</th><th>Situação</th><th>Ação</th></tr></thead><tbody>'+clients.map(c=>'<tr><td>'+esc(c.name)+(c.cnpj?'<br><small>'+esc(formatCnpj(c.cnpj))+'</small>':'')+'</td><td>'+(c.user_ids.map(id=>esc(personName(id))).join(', ')||'Ninguém')+'</td><td>'+(c.active?'<span class="badge b-ok">Ativa</span>':'<span class="badge">Inativa</span>')+'</td><td><button class="sec" data-time-client="'+esc(c.id)+'">Editar</button></td></tr>').join('')+'</tbody></table></div>':'<p>Nenhuma outra empresa cadastrada.</p>')+'</section><section class="card" id="timeClientEditor" hidden></section><section class="card"><h2>Logo do relatório</h2><p>A logo sai no relatório de tempo da empresa escolhida no filtro. Com todas as empresas, sai a da Empresa principal.</p><p id="timeLogoStatus" role="status"></p><div class="table"><table><thead><tr><th>Empresa</th><th>Logo</th><th>Ação</th></tr></thead><tbody>'+[{id:null,name:main?.name||'Empresa principal'},...clients].map(c=>'<tr><td>'+esc(c.name)+'</td><td>'+(logoOf(c.id)?'<img class="time-logo" alt="Logo de '+esc(c.name)+'" src="'+esc(logoOf(c.id))+'">':'Sem logo')+'</td><td><div class="actions"><label class="time-file">'+(logoOf(c.id)?'Trocar logo':'Incluir logo')+'<input type="file" accept="image/png,image/jpeg,image/webp" data-logo="'+esc(c.id||'main')+'"></label>'+(logoOf(c.id)?'<button class="sec" data-logo-remove="'+esc(c.id||'main')+'">Remover</button>':'')+'</div></td></tr>').join('')+'</tbody></table></div></section>',tabs);
+ const saveLogo=async(id,getLogo,message)=>{
+  try{
+   document.querySelector('#timeLogoStatus').textContent='Salvando...';
+   await call(sb,'mei_time_set_logo',{p_company:cid,p_client:id==='main'?null:id,p_logo:await getLogo()});
+   await mountTimeSettings({sb,cid,shell,tabs});
+   document.querySelector('#timeLogoStatus').textContent=message;
+  }catch(e){document.querySelector('#timeLogoStatus').textContent=e.message||String(e);}
+ };
+ document.querySelectorAll('[data-logo]').forEach(input=>input.onchange=()=>{const file=input.files[0];if(file)saveLogo(input.dataset.logo,()=>readLogo(file),'Logo salva.');});
+ document.querySelectorAll('[data-logo-remove]').forEach(b=>b.onclick=()=>saveLogo(b.dataset.logoRemove,async()=>null,'Logo removida.'));
  const openClient=client=>{
   const editor=document.querySelector('#timeClientEditor'),linked=client?.user_ids||[];
   const options=people.filter(p=>p.eligible||linked.includes(p.user_id));

@@ -35,7 +35,7 @@ assert.equal(split.days.length,2,'o dia separa as empresas');
 assert.equal(formatCnpj('12ABC34501DE35'),'12.ABC.345/01DE-35');
 assert.equal(formatCnpj(null),'');
 
-for(const file of ['20261226130000_time_tracking.sql','20261226140000_time_clients.sql','20261226150000_time_observation_edit.sql']){
+for(const file of ['20261226130000_time_tracking.sql','20261226140000_time_clients.sql','20261226150000_time_observation_edit.sql','20261227200000_time_logos.sql']){
   const sql=fs.readFileSync(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8');
   assert.doesNotMatch(sql,/(update|insert into|delete from|alter table) public\.mei_(hour_entries|piece_entries|closures|contracts|invoices)/i,'o controle de tempo não pode alterar pagamentos');
 }
