@@ -1,5 +1,5 @@
-import {escapeHtml as esc} from './email-core.mjs?v=47';
-import {duration,summarize} from './time-tracking-core.mjs?v=47';
+import {escapeHtml as esc} from './email-core.mjs?v=48';
+import {duration,summarize} from './time-tracking-core.mjs?v=48';
 const TZ='America/Sao_Paulo';
 const day=value=>new Intl.DateTimeFormat('pt-BR',{timeZone:TZ,dateStyle:'short'}).format(new Date(value));
 const hour=value=>new Intl.DateTimeFormat('pt-BR',{timeZone:TZ,timeStyle:'short'}).format(new Date(value));
@@ -29,9 +29,9 @@ export function reportHtml({rows,month,person,company,all,logo}){
  const s=summarize(rows);
  return '<header>'+(logo?'<img alt="" src="'+esc(logo)+'">':'')+'<div><h1>Relatório de controle de tempo</h1><p><b>'+esc(company)+'</b></p></div></header>'+
   '<p>Mês: <b>'+esc(monthName(month))+'</b> • Empresas: <b>'+esc(all?'Todas':company)+'</b> • Pessoa: <b>'+esc(person)+'</b></p>'+
-  '<table><thead><tr>'+(all?'<th>Empresa</th>':'')+'<th>Data</th><th>Início</th><th>Fim</th><th>Pausas</th><th>Tempo</th><th>Observação</th></tr></thead><tbody>'+
-  rows.map(r=>'<tr>'+(all?'<td>'+esc(r.company_name||'—')+'</td>':'')+'<td>'+day(r.started_at)+'</td><td>'+hour(r.started_at)+'</td><td>'+end(r)+'</td><td>'+duration(r.paused_seconds)+'</td><td>'+duration(r.worked_seconds)+'</td><td class="time-observation">'+esc(r.observation||'')+'</td></tr>').join('')+'</tbody></table>'+
-  (all?'<h2>Total por empresa</h2><table><thead><tr><th>Empresa</th><th>Tempo</th></tr></thead><tbody>'+s.companies.map(c=>'<tr><td>'+esc(c.name||'—')+'</td><td>'+duration(c.seconds)+'</td></tr>').join('')+'</tbody></table>':'')+
+  (rows.length?'<table><thead><tr>'+(all?'<th>Empresa</th>':'')+'<th>Data</th><th>Início</th><th>Fim</th><th>Pausas</th><th>Tempo</th><th>Observação</th></tr></thead><tbody>'+
+  rows.map(r=>'<tr>'+(all?'<td>'+esc(r.company_name||'—')+'</td>':'')+'<td>'+day(r.started_at)+'</td><td>'+hour(r.started_at)+'</td><td>'+end(r)+'</td><td>'+duration(r.paused_seconds)+'</td><td>'+duration(r.worked_seconds)+'</td><td class="time-observation">'+esc(r.observation||'')+'</td></tr>').join('')+'</tbody></table>':'<p class="print-empty"><b>'+'O mês de '+esc(monthName(month))+' não possui horas registradas '+(all?'em nenhuma empresa':'para '+esc(company))+'.</b></p>')+
+  (all&&rows.length?'<h2>Total por empresa</h2><table><thead><tr><th>Empresa</th><th>Tempo</th></tr></thead><tbody>'+s.companies.map(c=>'<tr><td>'+esc(c.name||'—')+'</td><td>'+duration(c.seconds)+'</td></tr>').join('')+'</tbody></table>':'')+
   '<p class="print-total">Total do mês: <b>'+duration(s.total)+'</b></p>'+
   '<footer>Tempo com as pausas descontadas, horário de Brasília. Períodos em andamento não entram. Emitido em '+day(new Date())+' às '+hour(new Date())+'.</footer>';
 }

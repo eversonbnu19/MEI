@@ -1,6 +1,6 @@
-import {escapeHtml as esc} from './email-core.mjs?v=47';
-import {WARN_SECONDS,localDay,clock,duration,monthRange,toLocalInput,fromLocalInput,summarize,formatCnpj} from './time-tracking-core.mjs?v=47';
-import {readLogo,reportRows,printReport} from './time-report.js?v=47';
+import {escapeHtml as esc} from './email-core.mjs?v=48';
+import {WARN_SECONDS,localDay,clock,duration,monthRange,toLocalInput,fromLocalInput,summarize,formatCnpj} from './time-tracking-core.mjs?v=48';
+import {readLogo,reportRows,printReport} from './time-report.js?v=48';
 const when=value=>value?new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'}).format(new Date(value)):'—';
 const br=day=>day.split('-').reverse().join('/');
 const noteList=notes=>notes?.length?notes.map(n=>esc(n.number||'sem número')).join(', '):'—';
@@ -109,7 +109,7 @@ export async function mountTimeCard({sb,onChange}){
 }
 
 export async function mountTimeTab({sb,cid,profile,shell,tabs}){
- let month=localDay(new Date()).slice(0,7),company='',rows=[],request=0;
+ let month=localDay(new Date()).slice(0,7),company='',rows=[],request=0,loadedMonth='';
  shell('<div id="timeTabNotice"></div><section class="card" id="timePeriods"><h2>Períodos executados</h2><div class="two"><div class="field"><label for="ownMonth">Mês</label><input type="month" id="ownMonth" value="'+month+'"></div><div class="field"><label for="ownCompany">Empresa</label><select id="ownCompany"></select></div></div><p id="ownTotals"></p><div id="ownPeriodList"></div><div class="actions"><button class="pri" id="printTime" disabled>Imprimir relatório</button></div><p class="time-status" id="printStatus" role="status"></p></section>',tabs);
  const section=document.querySelector('#timePeriods'),$=selector=>section.querySelector(selector);
  const [{data:main,error},state]=await Promise.all([sb.from('mei_companies').select('name').eq('id',cid).maybeSingle(),call(sb,'mei_time_status')]);
@@ -128,16 +128,17 @@ export async function mountTimeTab({sb,cid,profile,shell,tabs}){
   $('#ownTotals').innerHTML='Total do mês: <b>'+duration(s.total)+'</b>'+(s.companies.length>1?s.companies.map(c=>' • '+esc(c.name)+': <b>'+duration(c.seconds)+'</b>').join(''):'');
   if(shown.length)drawOwnPeriods(sb,$('#ownPeriodList'),shown,load,message);
   else $('#ownPeriodList').innerHTML='<p>Nenhum período neste filtro.</p>';
-  $('#printTime').disabled=!reportRows(shown).length;
+  // Mês sem horas também pode ser impresso, mas só depois que os períodos dele foram carregados.
+  $('#printTime').disabled=loadedMonth!==month;
  }
  async function load(message=''){
   const current=++request,{from,to}=monthRange(month);
   const data=await call(sb,'mei_time_list',{p_from:from,p_to:to});
   if(current!==request||!section.isConnected)return;
-  rows=data;draw(message);
+  rows=data;loadedMonth=month;draw(message);
  }
  const refresh=()=>load().catch(e=>{if(section.isConnected)$('#printStatus').textContent=e.message||String(e);});
- $('#ownMonth').onchange=e=>{if(e.target.value){month=e.target.value;refresh();}};
+ $('#ownMonth').onchange=e=>{if(e.target.value){month=e.target.value;$('#printTime').disabled=true;refresh();}};
  $('#ownCompany').onchange=e=>{company=e.target.value;draw();};
  $('#printTime').onclick=async()=>{
   const button=$('#printTime'),status=$('#printStatus');
@@ -147,7 +148,7 @@ export async function mountTimeTab({sb,cid,profile,shell,tabs}){
    await printReport({rows:reportRows(visible()),month,person:profile.name||profile.email,all:!company,
     company:client?$('#ownCompany').selectedOptions[0].textContent:mainName,logo:logos.find(l=>l.client_id===client)?.logo});
   }catch(e){status.textContent=e.message||String(e);}
-  finally{button.disabled=false;}
+  finally{button.disabled=loadedMonth!==month;}
  };
  if(state.enabled||state.open)await mountTimeCard({sb,onChange:refresh});
  else{
