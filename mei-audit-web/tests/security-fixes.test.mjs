@@ -88,7 +88,15 @@ console.log('OK - botão travado somente durante a operação.');
 // Nenhuma tela grava direto nas tabelas protegidas, e o login antigo não é mais chamado.
 for(const file of fs.readdirSync('mei-audit-web').filter(name=>name.endsWith('.js'))){
   const source=read('mei-audit-web/'+file);
-  assert.doesNotMatch(source,/from\('mei_(contracts|piece_rates|hour_entries|piece_entries|closures|invoices|invoice_sequence_alerts)'\)\s*\.(insert|update|upsert|delete)\(/,file);
+  assert.doesNotMatch(source,/from\('mei_(profiles|contracts|piece_rates|hour_entries|piece_entries|closures|invoices|invoice_sequence_alerts)'\)\s*\.(insert|update|upsert|delete)\(/,file);
   assert.doesNotMatch(source,/mei-migrate-login/,file);
 }
 console.log('OK - gravação somente pelas funções auditadas.');
+
+// O e-mail do aviso vem do perfil da pessoa: precisa aparecer como texto na tela da Empresa.
+const notices=read('mei-audit-web/patch-notifications.js');
+const item=vm.runInNewContext(between(notices,'const esc=','const EVENTS')+';failed=>'+between(notices,'failed.map(',".join('')"));
+const [html]=item([{id:'1',recipient_role:'mei',event:'closure_created',email:'<img src=x onerror=alert(1)>'}]);
+assert.doesNotMatch(html,/<img/);
+assert.match(html,/&lt;img src=x/);
+console.log('OK - e-mail do aviso mostrado como texto.');

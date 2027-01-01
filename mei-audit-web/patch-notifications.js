@@ -1,5 +1,6 @@
 // v32: a notificação é deliberadamente assíncrona: um problema de e-mail nunca reverte o fechamento/NF.
 const sb=window.__GESTAO_SB__;
+const esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 const EVENTS={mei_close_period:'closure_created',mei_register_invoice:'invoice_sent',mei_send_to_payment:'sent_to_payment',mei_mark_erp_posted:'erp_posted'};
 
 function notify(event,closureId){
@@ -35,7 +36,7 @@ async function addRetryControls(){
     &&other.closure_id===n.closure_id&&other.event===n.event&&other.email===n.email));
   if(!failed.length) return;
   if(!host.isConnected) return;
-  const items=failed.map(n=>`<li>${String(n.recipient_role||'Destinatário')} — ${String(n.email||'')} (${String(n.event||'')}) <button class="sec" data-notification-retry="${String(n.id)}">Reenviar</button></li>`).join('');
+  const items=failed.map(n=>`<li>${esc(n.recipient_role||'Destinatário')} — ${esc(n.email||'')} (${esc(n.event||'')}) <button class="sec" data-notification-retry="${esc(n.id)}">Reenviar</button></li>`).join('');
   // Fora do cartão, porque a Auditoria redesenha o conteúdo dele.
   host.insertAdjacentHTML('afterend',`<section class="card"><h3>Comunicações pendentes</h3><p class="meta">O processo foi concluído; os e-mails abaixo podem ser reenviados.</p><ul>${items}</ul></section>`);
   document.querySelectorAll('[data-notification-retry]').forEach(button=>button.onclick=async()=>{

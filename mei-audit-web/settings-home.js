@@ -1,6 +1,6 @@
-import {mountEmailSettings} from './email-settings.js?v=50';
-import {mountClosureReminders} from './closure-reminders.js?v=50';
-import {mountTimeSettings} from './time-tracking.js?v=50';
+import {mountEmailSettings} from './email-settings.js?v=51';
+import {mountClosureReminders} from './closure-reminders.js?v=51';
+import {mountTimeSettings} from './time-tracking.js?v=51';
 export async function mountSettings(options){
  async function show(section){
   const wrapped={...options,shell(content,tabs){

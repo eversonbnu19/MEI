@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=50';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=51';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 const app = document.querySelector('#app');
@@ -175,7 +175,7 @@ async function renderMei(){
     if(error) throw error;
     toast('Produção registrada');await render();
   });
-  try{const {mountTimeCard}=await import(new URL('./time-tracking.js?v=50',window.location.href).href);await mountTimeCard({sb});}catch(e){console.warn('Controle de tempo indisponível',e);}
+  try{const {mountTimeCard}=await import(new URL('./time-tracking.js?v=51',window.location.href).href);await mountTimeCard({sb});}catch(e){console.warn('Controle de tempo indisponível',e);}
 }
 // Lançamento cancelado continua visível, mas vale zero, como no fechamento.
 const entryValue=x=>x.is_voided?0:x.total_value;
@@ -232,21 +232,21 @@ async function renderCompany(){
   if(isOwner) tabs.push(['configuracoes','Configurações']);
   if(tab==='configuracoes'){
     if(!isOwner) throw new Error('Somente a Empresa principal pode acessar Configurações.');
-    const {mountSettings}=await import(new URL('./settings-home.js?v=50',window.location.href).href);
+    const {mountSettings}=await import(new URL('./settings-home.js?v=51',window.location.href).href);
     return mountSettings({sb,cid,shell,tabs});
   }
   if(tab==='usuarios') return companyUsers(tabs,cid);
   if(tab==='contratos') return companyContracts(tabs,cid);
   if(tab==='fechamentos') return companyClosures(tabs,cid);
   if(tab==='tempo'){
-    const {mountTimeReport}=await import(new URL('./time-tracking.js?v=50',window.location.href).href);
+    const {mountTimeReport}=await import(new URL('./time-tracking.js?v=51',window.location.href).href);
     return mountTimeReport({sb,cid,shell,tabs});
   }
   const [cs,cl,people]=await Promise.all([q('mei_contracts',{eq:{company_id:cid}}),q('mei_closures',{eq:{company_id:cid}}),sb.rpc('mei_company_people',{p_company:cid})]);
   shareScreen({cid,contracts:cs});
   shell(`<div class="grid"><div class="card kpi"><small>Usuários vinculados</small><strong>${people.data?.length||0}</strong></div><div class="card kpi"><small>Contratos</small><strong>${cs.length}</strong></div><div class="card kpi"><small>Aguardando NF</small><strong>${cl.filter(x=>x.status==='awaiting_invoice').length}</strong></div><div class="card kpi"><small>Total fechado</small><strong>${brl(cl.reduce((s,x)=>s+Number(x.total_value),0))}</strong></div></div><div class="card"><h2>Fluxo seguro de cadastro</h2><p>1. A empresa é o cadastro principal.</p><p>2. A empresa envia convites por e-mail para MEIs e Auditoria.</p><p>3. Cada convidado aceita o convite e passa a enxergar somente os dados desta empresa.</p></div>`,tabs);
   if(isOwner){
-    try{const {mountPendingReminder}=await import(new URL('./closure-reminders.js?v=50',window.location.href).href);await mountPendingReminder({sb,cid});}catch(e){console.warn('Aviso de fechamento indisponível',e);}
+    try{const {mountPendingReminder}=await import(new URL('./closure-reminders.js?v=51',window.location.href).href);await mountPendingReminder({sb,cid});}catch(e){console.warn('Aviso de fechamento indisponível',e);}
   }
 }
 async function companyUsers(tabs,cid){
@@ -343,7 +343,7 @@ async function renderAudit(){
   if(tab==='fechamentos'&&paymentId!==null) return auditPaymentClosure(tabs,paymentId);
   const cid=await auditorCompany();
   if(tab==='tempo'){
-    const {mountTimeTab}=await import(new URL('./time-tracking.js?v=50',window.location.href).href);
+    const {mountTimeTab}=await import(new URL('./time-tracking.js?v=51',window.location.href).href);
     return mountTimeTab({sb,cid,profile,shell,tabs});
   }
   if(tab==='execucoes') return auditExecutions(tabs,cid);

@@ -1,5 +1,5 @@
-import {escapeHtml as esc} from './email-core.mjs?v=50';
-import {duration,summarize} from './time-tracking-core.mjs?v=50';
+import {escapeHtml as esc} from './email-core.mjs?v=51';
+import {duration,summarize} from './time-tracking-core.mjs?v=51';
 const TZ='America/Sao_Paulo';
 const day=value=>new Intl.DateTimeFormat('pt-BR',{timeZone:TZ,dateStyle:'short'}).format(new Date(value));
 const hour=value=>new Intl.DateTimeFormat('pt-BR',{timeZone:TZ,timeStyle:'short'}).format(new Date(value));
