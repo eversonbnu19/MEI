@@ -1,4 +1,4 @@
--- Teste das migrações 20270101190000 e 20270101191000 em banco local vazio, nunca em produção:
+-- Teste das migrações 20270101175121 e 20270101175251 em banco local vazio, nunca em produção:
 --   psql -v ON_ERROR_STOP=1 -d BANCO_LOCAL -f supabase/changes/audited_actions_test.sql
 -- Cria uma base mínima, aplica as duas migrações e desfaz tudo no final.
 begin;
@@ -54,8 +54,8 @@ create policy invoices_mei_insert on public.mei_invoices for insert with check(t
 create policy invoice_sequence_alerts_company_update on public.mei_invoice_sequence_alerts for update using(true);
 create policy hour_read on public.mei_hour_entries for select using(false);
 
-\ir ../migrations/20270101190000_audited_actions.sql
-\ir ../migrations/20270101191000_block_direct_writes.sql
+\ir ../migrations/20270101175121_audited_actions.sql
+\ir ../migrations/20270101175251_block_direct_writes.sql
 
 -- empresa e1/dono d1, MEI a1; empresa e2/dono d2.
 insert into public.mei_company_users values('00000000-0000-0000-0000-0000000000e1','00000000-0000-0000-0000-0000000000d1'),('00000000-0000-0000-0000-0000000000e2','00000000-0000-0000-0000-0000000000d2');
