@@ -33,3 +33,4 @@ jobs:
           node mei-audit-web/tests/closure-reminders.test.mjs
           node mei-audit-web/tests/time-tracking.test.mjs
           node mei-audit-web/tests/screen-data.test.mjs
+          node mei-audit-web/tests/security-fixes.test.mjs

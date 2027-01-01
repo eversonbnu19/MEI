@@ -25,7 +25,7 @@ console.log('OK - consulta única de comunicações pendentes.');
 
 // Mês atual do MEI: lançamento cancelado fica visível, identificado e sem valor.
 const app=read('app.js');
-const history=app.slice(app.indexOf('async function meiHistory('),app.indexOf('async function meiClosures('));
+const history=app.slice(app.indexOf('const entryValue='),app.indexOf('async function meiClosures('));
 const spDay=app.match(/^const spDay = .*$/m)[0];
 const now=new Date().toISOString();
 const row={started_at:now,ended_at:now,minutes_worked:60,total_value:100};
@@ -42,3 +42,21 @@ assert.equal(html.match(/R\$0/g).length,2);
 assert.equal(html.match(/>Cancelado</g).length,2);
 assert.match(html,/Motivo: duplicado/);
 console.log('OK - lançamento cancelado exibido sem valor.');
+
+// Falha de e-mail some da lista depois de um reenvio aceito.
+const notice={closure_id:'c',event:'closure_created',email:'m@x.com',recipient_role:'mei'};
+async function pending(notifications){
+  let shown='';
+  const host={dataset:{},isConnected:true,insertAdjacentHTML:(_,text)=>{shown=text;}};
+  vm.runInNewContext(read('patch-notifications.js')+';addRetryControls()',{console,
+    window:{__GESTAO_SB__:{rpc:async()=>({}),functions:{invoke:async()=>({data:{notifications}})}}},
+    document:{documentElement:{},querySelector:()=>({}),querySelectorAll:s=>s==='.card h2'?[{textContent:'Fechamentos',closest:()=>host}]:[]},
+    MutationObserver:class{observe(){}}});
+  await new Promise(resolve=>setImmediate(resolve));
+  return [...shown.matchAll(/data-notification-retry="(\w+)"/g)].map(m=>m[1]);
+}
+const failedFirst={...notice,id:'a',attempt:1,status:'failed'};
+assert.deepEqual(await pending([failedFirst]),['a']);
+assert.deepEqual(await pending([{...notice,id:'b',attempt:2,status:'sent'},failedFirst]),[]);
+assert.deepEqual(await pending([{...notice,id:'b',attempt:2,status:'failed'},failedFirst]),['b']);
+console.log('OK - somente avisos ainda pendentes são listados.');

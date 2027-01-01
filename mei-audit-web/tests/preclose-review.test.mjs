@@ -62,3 +62,19 @@ test('confirmation rechecks and refuses RPC until conflict corrected',async()=>{
   env.context.hours[1]=hour('16:00','18:00');
   await click();assert.equal(env.calls.length,1);assert.equal(env.calls[0][0],'mei_close_period');
 });
+test('closed and empty periods block confirmation',()=>{
+  const env=setup();
+  env.context.hours=[hour('08:00','12:00')];
+  const blocks=(hours,closures)=>Array.from(env.run(`reviewIssues({model:'hour'},${hours},[],'2026-09-29','2026-09-29',${closures}).blocks`));
+  assert.deepEqual(blocks('hours','[]'),[]);
+  assert.deepEqual(blocks('[]','[]'),['Não há lançamentos para fechar neste período.']);
+  assert.match(blocks('hours',"[{period_start:'2026-09-01',period_end:'2026-09-30'}]")[0],/01\/09\/2026 a 30\/09\/2026 já foi fechado/);
+});
+test('company registers the forgotten exit of an open entry',async()=>{
+  const env=review([hour('18:00',null,'2026-09-30',{id:'h1'})]);
+  env.nodes['#rhReason']={value:'Esqueceu'};env.nodes['#rhEnd']={value:'2026-09-30T20:00'};
+  env.run('refreshReview=async()=>{}');
+  await env.run('saveEditor(hours[0])');
+  assert.equal(env.calls[0][0],'mei_company_end_hour');
+  assert.deepEqual({...env.calls[0][1]},{p_entry:'h1',p_ended_at:'2026-09-30T23:00:00.000Z',p_reason:'Esqueceu'});
+});

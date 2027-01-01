@@ -29,7 +29,10 @@ async function addRetryControls(){
   host.dataset.retryChecked='1';
   const {data,error}=await sb.functions.invoke('mei-send-notification',{body:{action:'list'}});
   if(error||!data?.notifications?.length) return;
-  const failed=data.notifications.filter(n=>n.status==='failed'&&!n.manual_request_id);
+  // Cada reenvio cria uma linha nova: só a tentativa mais recente diz se o aviso ainda está pendente.
+  const automatic=data.notifications.filter(n=>!n.manual_request_id);
+  const failed=automatic.filter(n=>n.status==='failed'&&!automatic.some(other=>other.attempt>n.attempt
+    &&other.closure_id===n.closure_id&&other.event===n.event&&other.email===n.email));
   if(!failed.length) return;
   if(!host.isConnected) return;
   const items=failed.map(n=>`<li>${String(n.recipient_role||'Destinatário')} — ${String(n.email||'')} (${String(n.event||'')}) <button class="sec" data-notification-retry="${String(n.id)}">Reenviar</button></li>`).join('');
@@ -37,8 +40,9 @@ async function addRetryControls(){
   host.insertAdjacentHTML('afterend',`<section class="card"><h3>Comunicações pendentes</h3><p class="meta">O processo foi concluído; os e-mails abaixo podem ser reenviados.</p><ul>${items}</ul></section>`);
   document.querySelectorAll('[data-notification-retry]').forEach(button=>button.onclick=async()=>{
     button.disabled=true;
-    const {error}=await sb.functions.invoke('mei-send-notification',{body:{action:'retry',notification_id:button.dataset.notificationRetry}});
+    const {data,error}=await sb.functions.invoke('mei-send-notification',{body:{action:'retry',notification_id:button.dataset.notificationRetry}});
     if(error){button.disabled=false;return alert(error.message||'Não foi possível reenviar.');}
+    if(data.results.some(result=>result.status==='failed')) alert('O e-mail falhou novamente e continua na lista.');
     location.reload();
   });
 }

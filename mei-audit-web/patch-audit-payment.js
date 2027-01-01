@@ -4,7 +4,6 @@ let running=false;
 
 const esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 const brl=n=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(n||0));
-const statusLabel=s=>({awaiting_invoice:'Aguardando NF',invoice_sent:'NF enviada',invoice_received:'NF confirmada',sent_to_payment:'Enviado ao pagamento',erp_posted:'Lançada no ERP'}[s]||s||'—');
 
 function isAuditClosures(){
   const tab=document.querySelector('[data-tab="fechamentos"].active');
@@ -18,7 +17,7 @@ async function renderAuditClosures(){
   if(!card||card.dataset.paymentPatched==='1') return;
   running=true;
   try{
-    const {closures,invoices}=window.__GESTAO_SCREEN__||{};
+    const {closures,invoices,statusLabel,modelLabel}=window.__GESTAO_SCREEN__;
     const {data:postings,error:postingErr}=await sb.from('mei_erp_postings').select('closure_id,posted_at');
     if(postingErr) throw postingErr;
     const invs=invoices||[];
@@ -28,7 +27,7 @@ async function renderAuditClosures(){
       const posting=byClosure.get(c.id);
       const effectiveStatus=posting?'erp_posted':c.status;
       const canDownload=['sent_to_payment','erp_posted'].includes(effectiveStatus)&&i?.storage_path;
-      return `<tr><td>${esc(c.period_start)} a ${esc(c.period_end)}</td><td>${esc(c.model)}</td><td>${brl(c.total_value)}</td><td>${esc(statusLabel(effectiveStatus))}${posting?`<br><span class="meta">${new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(new Date(posting.posted_at))}</span>`:''}</td><td>${i?`${esc(i.invoice_number||'NF')} ${canDownload?`<button class="sec" data-audit-download="${esc(i.storage_path)}">Baixar NF</button>`:'<span class="meta">— aguardando envio ao pagamento</span>'}`:'—'}</td></tr>`;
+      return `<tr><td>${esc(c.period_start)} a ${esc(c.period_end)}</td><td>${esc(modelLabel(c.model))}</td><td>${brl(c.total_value)}</td><td>${esc(statusLabel(effectiveStatus))}${posting?`<br><span class="meta">${new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(new Date(posting.posted_at))}</span>`:''}</td><td>${i?`${esc(i.invoice_number||'NF')} ${canDownload?`<button class="sec" data-audit-download="${esc(i.storage_path)}">Baixar NF</button>`:'<span class="meta">— aguardando envio ao pagamento</span>'}`:'—'}</td></tr>`;
     }).join('')||'<tr><td colspan="5">Nenhum fechamento.</td></tr>'}</table></div>`;
     card.dataset.paymentPatched='1';
     card.querySelectorAll('[data-audit-download]').forEach(btn=>{

@@ -46,7 +46,6 @@ function showCancelForm(contract){
       btn.disabled=true;btn.textContent='Cancelando...';
       const {error}=await sb.rpc('mei_cancel_contract',{p_contract:contract.id,p_cancel_date:cancelDate,p_reason:reason});
       if(error) throw error;
-      await sb.rpc('mei_audit',{event_type:'contract_cancelled',entity_type:'contract',entity_id:String(contract.id),details:{code:contract.code,cancel_date:cancelDate,reason}}).catch(()=>{});
       alert('Contrato cancelado com sucesso.');
       closeCancelForm();
       await patchContracts(true);

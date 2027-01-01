@@ -12,7 +12,6 @@ const toLocalInput=x=>{
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 };
 const toIsoSaoPaulo=value=>new Date(`${value}:00-03:00`).toISOString();
-const statusLabel=s=>({awaiting_invoice:'Aguardando NF',invoice_sent:'NF enviada',invoice_received:'NF confirmada',sent_to_payment:'Enviado ao pagamento',paid:'Pago'}[s]||s||'Aberto');
 
 function roleText(){return document.querySelector('.top > div:first-child small')?.textContent||'';}
 function activeTab(){return document.querySelector('.tabs .active')?.dataset?.tab||'';}
@@ -43,11 +42,12 @@ function closeEditor(){
 }
 
 async function openHourEditor(entry,contract){
+  const open=!entry.ended_at;
   const card=buildEditorCard();
   const host=document.querySelector('#entryAdjustmentManager');
   if(!card.isConnected) host?.append(card);
   card.hidden=false;
-  card.innerHTML=`<h3>Corrigir lançamento por hora</h3><p class="meta">Contrato ${esc(contract.code)} • ${esc(contract.service)}</p><div class="two"><div class="field"><label>Entrada</label><input id="adjHourStart" type="datetime-local" value="${toLocalInput(entry.started_at)}"></div><div class="field"><label>Saída</label><input id="adjHourEnd" type="datetime-local" value="${toLocalInput(entry.ended_at)}"></div></div><div class="field"><label>Motivo do ajuste</label><textarea id="adjHourReason" rows="3" placeholder="Obrigatório"></textarea></div><button class="pri" id="saveHourAdjustment">Salvar ajuste</button> <button class="sec" id="voidHourAdjustment">Cancelar lançamento</button> <button class="sec" id="closeHourAdjustment">Voltar</button>`;
+  card.innerHTML=`<h3>${open?'Informar saída esquecida':'Corrigir lançamento por hora'}</h3><p class="meta">Contrato ${esc(contract.code)} • ${esc(contract.service)}</p><div class="two"><div class="field"><label>Entrada</label><input id="adjHourStart" type="datetime-local" value="${toLocalInput(entry.started_at)}" ${open?'disabled':''}></div><div class="field"><label>Saída</label><input id="adjHourEnd" type="datetime-local" value="${toLocalInput(entry.ended_at)}"></div></div><div class="field"><label>Motivo do ajuste</label><textarea id="adjHourReason" rows="3" placeholder="Obrigatório"></textarea></div><button class="pri" id="saveHourAdjustment">${open?'Registrar saída':'Salvar ajuste'}</button> <button class="sec" id="voidHourAdjustment" ${open?'hidden':''}>Cancelar lançamento</button> <button class="sec" id="closeHourAdjustment">Voltar</button>`;
   card.scrollIntoView({behavior:'smooth',block:'center'});
   document.querySelector('#closeHourAdjustment').onclick=closeEditor;
   document.querySelector('#saveHourAdjustment').onclick=async()=>{
@@ -57,9 +57,11 @@ async function openHourEditor(entry,contract){
     if(!start||!end) return alert('Informe entrada e saída.');
     if(!reason) return alert('Informe o motivo do ajuste.');
     try{
-      const {error}=await sb.rpc('mei_adjust_hour_entry',{p_entry:entry.id,p_started_at:toIsoSaoPaulo(start),p_ended_at:toIsoSaoPaulo(end),p_reason:reason,p_void:false});
+      const {error}=open
+        ?await sb.rpc('mei_company_end_hour',{p_entry:entry.id,p_ended_at:toIsoSaoPaulo(end),p_reason:reason})
+        :await sb.rpc('mei_adjust_hour_entry',{p_entry:entry.id,p_started_at:toIsoSaoPaulo(start),p_ended_at:toIsoSaoPaulo(end),p_reason:reason,p_void:false});
       if(error) throw error;
-      alert('Lançamento ajustado. O MEI visualizará o motivo no histórico.');
+      alert(open?'Saída registrada. O MEI já pode iniciar uma nova entrada.':'Lançamento ajustado. O MEI visualizará o motivo no histórico.');
       closeEditor();
       await renderSelectedContract(contract.id,true);
     }catch(e){alert(e?.message||String(e));}
@@ -120,7 +122,7 @@ async function renderSelectedContract(contractId,force=false){
   host.dataset.contractId=contractId;
   host.innerHTML='<p class="meta">Carregando lançamentos...</p>';
   try{
-    const {cid,contracts}=window.__GESTAO_SCREEN__;
+    const {cid,contracts,statusLabel}=window.__GESTAO_SCREEN__;
     const contract=contracts?.find(c=>c.id===contractId);
     if(!contract) throw new Error('Contrato não encontrado.');
     const [table,order]=contract.model==='hour'?['mei_hour_entries','started_at']:['mei_piece_entries','produced_at'];
@@ -136,10 +138,10 @@ async function renderSelectedContract(contractId,force=false){
     const closureMap=new Map((closures||[]).map(c=>[c.id,c]));
     if(contract.model==='hour'){
       host.innerHTML=`<div class="table"><table><tr><th>Dia</th><th>Entrada</th><th>Saída</th><th>Minutos</th><th>Valor</th><th>Situação</th><th>Ação</th></tr>${entries.map(e=>{
-        const lock=e.ended_at?lockReason(e,closureMap):'Em andamento';
+        const lock=lockReason(e,closureMap);
         const cl=e.closure_id?closureMap.get(e.closure_id):null;
-        const state=e.is_voided?'Cancelado':cl?statusLabel(cl.status):'Aberto';
-        return `<tr><td>${fmtDateTime(e.started_at).split(' ')[0]}</td><td>${fmtDateTime(e.started_at)}</td><td>${fmtDateTime(e.ended_at)}</td><td>${e.minutes_worked??'—'}</td><td>${e.is_voided?brl(0):brl(e.total_value)}</td><td>${esc(state)}${e.adjustment_reason?`<br><small>Motivo: ${esc(e.adjustment_reason)}</small>`:''}</td><td>${lock?`<span class="meta">${esc(lock)}</span>`:`<button class="sec" data-edit-hour="${e.id}">Editar</button>`}</td></tr>`;
+        const state=e.is_voided?'Cancelado':!e.ended_at?'Em andamento':cl?statusLabel(cl.status):'Aberto';
+        return `<tr><td>${fmtDateTime(e.started_at).split(' ')[0]}</td><td>${fmtDateTime(e.started_at)}</td><td>${fmtDateTime(e.ended_at)}</td><td>${e.minutes_worked??'—'}</td><td>${e.is_voided?brl(0):brl(e.total_value)}</td><td>${esc(state)}${e.adjustment_reason?`<br><small>Motivo: ${esc(e.adjustment_reason)}</small>`:''}</td><td>${lock?`<span class="meta">${esc(lock)}</span>`:`<button class="sec" data-edit-hour="${e.id}">${e.ended_at?'Editar':'Informar saída'}</button>`}</td></tr>`;
       }).join('')||'<tr><td colspan="7">Nenhum lançamento.</td></tr>'}</table></div>`;
       host.querySelectorAll('[data-edit-hour]').forEach(btn=>{
         const entry=entries.find(e=>e.id===btn.dataset.editHour);

@@ -20,24 +20,15 @@ function lockAction(el){
   return true;
 }
 
-function unlockDetachedActions(){
-  for(const el of document.querySelectorAll(`${ACTION_SELECTOR}[aria-busy="true"]`)){
-    if(!el.isConnected) continue;
-    const state=actionState.get(el);
-    if(!state) continue;
-    // A tela normalmente e renderizada novamente apos sucesso. Se permanecer por erro,
-    // reabilita o botao apos um intervalo seguro para permitir nova tentativa manual.
-    setTimeout(()=>{
-      if(!el.isConnected) return;
-      const current=actionState.get(el);
-      if(!current) return;
-      el.disabled=current.disabled;
-      el.textContent=current.text;
-      el.removeAttribute('aria-busy');
-      actionState.delete(el);
-    },5000);
-  }
-}
+// Chamado por app.js quando a operação termina, com sucesso ou erro.
+window.__GESTAO_RELEASE_ACTION__=el=>{
+  const state=actionState.get(el);
+  if(!state) return;
+  el.disabled=state.disabled;
+  el.textContent=state.text;
+  el.removeAttribute('aria-busy');
+  actionState.delete(el);
+};
 
 document.addEventListener('click',event=>{
   const el=event.target?.closest?.(ACTION_SELECTOR);
@@ -48,5 +39,4 @@ document.addEventListener('click',event=>{
     return;
   }
   lockAction(el);
-  unlockDetachedActions();
 },true);

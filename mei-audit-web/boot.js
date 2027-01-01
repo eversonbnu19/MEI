@@ -1,6 +1,6 @@
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=49';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=50';
 
-const APP_VERSION='v49';
+const APP_VERSION='v50';
 window.__GESTAO_BOOT_STARTED__=true;
 window.__GESTAO_APP_VERSION__=APP_VERSION;
 const app=document.querySelector('#app');
@@ -99,6 +99,20 @@ function showPanelVersion(){
 }
 new MutationObserver(showPanelVersion).observe(document.documentElement,{subtree:true,childList:true});
 
+// A biblioteca troca a mensagem da Edge Function por um texto genérico em inglês.
+function showFunctionErrors(client){
+  const functions=client.functions;
+  const invoke=functions.invoke.bind(functions);
+  functions.invoke=async(...args)=>{
+    const result=await invoke(...args);
+    const detail=await result.error?.context?.json?.().catch(()=>null);
+    if(detail?.error) result.error.message=detail.error;
+    return result;
+  };
+  // client.functions cria um objeto novo a cada leitura; fixa o que foi ajustado.
+  Object.defineProperty(client,'functions',{value:functions});
+}
+
 async function ensureSb(){
   if(sb) return sb;
   status('Conectando ao sistema...');
@@ -106,6 +120,7 @@ async function ensureSb(){
     const mod=await withTimeout(import('https://esm.sh/@supabase/supabase-js@2.57.4'),8000,'Falha ao carregar a biblioteca do sistema.');
     if(!mod?.createClient) throw new Error('Biblioteca do sistema inválida.');
     sb=mod.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
+    showFunctionErrors(sb);
     window.__GESTAO_SB__=sb;
     status('');
     return sb;
@@ -124,21 +139,14 @@ async function companyExists(){
   }
 }
 
-async function signInWithMigration(client,email,password,btn){
-  let result=await withTimeout(client.auth.signInWithPassword({email,password}),10000,'A autenticação demorou demais.');
-  if(!result.error) return result;
-  const code=String(result.error?.code||'');
-  const message=String(result.error?.message||'').toLowerCase();
-  const invalid=code==='invalid_credentials'||message.includes('invalid login credentials')||message.includes('invalid credentials');
-  if(!invalid) throw result.error;
-  btn.textContent='Migrando acesso...';
-  const migrated=await withTimeout(client.functions.invoke('mei-migrate-login',{body:{email,password}}),12000,'A migração do acesso demorou demais.');
-  if(migrated.error) throw new Error(migrated.data?.error||migrated.error.message||'Não foi possível migrar o acesso.');
-  if(!migrated.data?.ok) throw new Error(migrated.data?.error||'Credenciais inválidas.');
-  btn.textContent='Validando acesso...';
-  result=await withTimeout(client.auth.signInWithPassword({email,password}),10000,'A autenticação demorou demais.');
-  if(result.error) throw result.error;
-  return result;
+const LOGIN_ERRORS={
+  invalid_credentials:'E-mail ou senha incorretos.',
+  user_banned:'Este acesso foi desativado pela Empresa.',
+  over_request_rate_limit:'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.'
+};
+async function signIn(client,email,password){
+  const {error}=await withTimeout(client.auth.signInWithPassword({email,password}),10000,'A autenticação demorou demais.');
+  if(error) throw new Error(LOGIN_ERRORS[error.code]||error.message);
 }
 
 async function showAccess(){
@@ -154,7 +162,7 @@ async function showAccess(){
       if(!email||!password) throw new Error('Informe e-mail e senha.');
       btn.disabled=true;btn.textContent='Validando acesso...';
       const client=await withTimeout(ensureSb(),8000,'Falha ao conectar.');
-      await signInWithMigration(client,email,password,btn);
+      await signIn(client,email,password);
       btn.textContent='Carregando painel...';
       await withTimeout(openApp(),10000,'O painel demorou demais para carregar. Tente atualizar a página.');
     }catch(e){alert(clean(e?.message||e));btn.disabled=false;btn.textContent='Entrar';}
@@ -185,7 +193,7 @@ async function showCompanySignup(){
       const client=await withTimeout(ensureSb(),8000,'Falha ao conectar.');
       const result=await withTimeout(client.functions.invoke('mei-create-user',{body:{role:'company',name,company_name:companyName,cnpj,email,password}}),10000,'O cadastro demorou demais.');
       if(result.error)throw result.error;if(!result.data?.ok)throw new Error(result.data?.error||'Não foi possível cadastrar a empresa.');
-      const login=await withTimeout(client.auth.signInWithPassword({email,password}),10000,'A autenticação demorou demais.');if(login.error)throw login.error;
+      await signIn(client,email,password);
       btn.textContent='Carregando painel...';
       await withTimeout(openApp(),10000,'O painel demorou demais para carregar. Tente atualizar a página.');
     }catch(e){alert(clean(e?.message||e));btn.disabled=false;btn.textContent='Cadastrar empresa';}
@@ -195,14 +203,11 @@ async function showCompanySignup(){
 function patchPanelSource(source){
   source=source.replace(/\r\n?/g,'\n');
   source=source.replace(
-    "import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';\nimport { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=49';\n\nconst sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);",
+    "import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';\nimport { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=50';\n\nconst sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);",
     "const sb = window.__GESTAO_SB__;\nif(!sb) throw new Error('Cliente do sistema não inicializado.');"
   );
   const oldAfterLogin=`async function afterLogin(){
-  await loadProfile();
-  const d={user_agent:navigator.userAgent,platform:navigator.platform||'',timezone:Intl.DateTimeFormat().resolvedOptions().timeZone};
-  const {data}=await sb.from('mei_access_sessions').insert({user_id:profile.id,...d}).select().single();
-  sessionId=data?.id||null; await audit('login','access_session',sessionId,d); tab='inicio'; render();
+  await loadProfile(); await registerAccess(); tab='inicio'; render();
 }`;
   const safeAfterLogin=`async function afterLogin(){
   if(window.__GESTAO_AFTER_LOGIN_PROMISE__) return window.__GESTAO_AFTER_LOGIN_PROMISE__;
@@ -212,16 +217,12 @@ function patchPanelSource(source){
     const query=new URLSearchParams(location.search);
     const openClosures=query.has('fechamento')?profile.role==='auditor':query.get('aba')==='fechamentos'&&['company','auditor'].includes(profile.role);
     if(window.__GESTAO_AFTER_LOGIN_USER__===profile.id){tab=openClosures?'fechamentos':'inicio';await render();return;}
-    const d={user_agent:navigator.userAgent,platform:navigator.platform||'',timezone:Intl.DateTimeFormat().resolvedOptions().timeZone};
     try{
-      const sessionResult=await Promise.race([
-        Promise.resolve(sb.from('mei_access_sessions').insert({user_id:profile.id,...d}).select().single()),
+      await Promise.race([
+        registerAccess(),
         new Promise((_,reject)=>setTimeout(()=>reject(new Error('Registro de sessão excedeu o tempo limite.')),3000))
       ]);
-      if(sessionResult?.error) console.warn('Não foi possível registrar sessão:',sessionResult.error);
-      sessionId=sessionResult?.data?.id||null;
-    }catch(e){sessionId=null;console.warn('Sessão de auditoria não bloqueou o acesso:',e);}
-    Promise.resolve(audit('login','access_session',sessionId,d)).catch(e=>console.warn('Auditoria de login indisponível:',e));
+    }catch(e){console.warn('Sessão de auditoria não bloqueou o acesso:',e);}
     window.__GESTAO_AFTER_LOGIN_USER__=profile.id;
     tab=openClosures?'fechamentos':'inicio';
     await render();
@@ -237,21 +238,21 @@ function openApp(){
   window.__GESTAO_APP_OPENING__=true;
   appOpenPromise=(async()=>{
     window.__GESTAO_SB__=sb;
-    const response=await fetch('./app.js?v=49',{cache:'no-store'});
+    const response=await fetch('./app.js?v=50',{cache:'no-store'});
     if(!response.ok) throw new Error('Não foi possível carregar o painel.');
     const source=patchPanelSource(await response.text());
     const blobUrl=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
     try{await import(blobUrl);}finally{URL.revokeObjectURL(blobUrl);}
     showPanelVersion();
-    import('./patch-direct-users.js?v=49').catch(console.error);
-    import('./patch-company-dashboard.js?v=49').catch(console.error);
-    import('./patch-contract-cancel.js?v=49').catch(console.error);
-    import('./patch-audit-payment.js?v=49').catch(console.error);
-    import('./patch-entry-adjustments.js?v=49').catch(console.error);
-    import('./patch-preclose-review.js?v=49').catch(console.error);
-    import('./patch-notifications.js?v=49').catch(console.error);
-    import('./patch-auditor-erp.js?v=49').catch(console.error);
-    import('./patch-logout-return.js?v=49').catch(console.error);
+    import('./patch-direct-users.js?v=50').catch(console.error);
+    import('./patch-company-dashboard.js?v=50').catch(console.error);
+    import('./patch-contract-cancel.js?v=50').catch(console.error);
+    import('./patch-audit-payment.js?v=50').catch(console.error);
+    import('./patch-entry-adjustments.js?v=50').catch(console.error);
+    import('./patch-preclose-review.js?v=50').catch(console.error);
+    import('./patch-notifications.js?v=50').catch(console.error);
+    import('./patch-auditor-erp.js?v=50').catch(console.error);
+    import('./patch-logout-return.js?v=50').catch(console.error);
   })();
   appOpenPromise.catch(()=>{appOpenPromise=null;window.__GESTAO_APP_OPENING__=false;});
   return appOpenPromise;

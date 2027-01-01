@@ -1,4 +1,4 @@
-import {CATALOG,FIELDS,EXAMPLE,escapeHtml as esc,warnings,validateTemplate,renderTemplate} from './email-core.mjs?v=49';
+import {CATALOG,FIELDS,EXAMPLE,escapeHtml as esc,warnings,validateTemplate,renderTemplate} from './email-core.mjs?v=50';
 const roles={company:'Empresa',mei:'MEI',auditor:'Auditoria'};
 export async function mountEmailSettings({sb,cid,shell,tabs}){
  const {data:owner,error:ownerError}=await sb.from('mei_email_owners').select('user_id').eq('company_id',cid).maybeSingle();
@@ -10,7 +10,8 @@ export async function mountEmailSettings({sb,cid,shell,tabs}){
  shell('<section class="card"><h1>Configurações</h1><h2>E-mails automáticos</h2><p>Edite o assunto e a mensagem de cada evento. O texto livre é escrito por você. Os campos <mark>{{campo}}</mark> serão preenchidos pelo sistema no envio.</p><p class="meta">Use os botões para formatar: **negrito**, # título e - lista. A prévia mostra o resultado com dados fictícios. O teste usa o conteúdo em edição e será enviado apenas ao seu e-mail de acesso.</p><p id="emailAccount"></p></section><div id="emailModels"></div><section class="card"><h2>Histórico de alterações</h2><div id="emailAudit"></div><button class="sec" id="emailMoreAudit">Carregar mais</button></section>',tabs);
  document.querySelector('#emailAccount').textContent='E-mail para testes: '+user.email;
  const host=document.querySelector('#emailModels');
- for(const model of CATALOG){
+ // O convite por e-mail não é enviado: a Empresa cadastra o usuário diretamente, com senha.
+ for(const model of CATALOG.filter(x=>x.event!=='user_invited')){
   const saved=custom?.find(x=>x.event===model.event&&x.recipient_role===model.recipient_role);
   let revision=saved?.revision||0, target=null;
   const card=document.createElement('section');card.className='card email-model';
@@ -61,7 +62,7 @@ export async function mountEmailSettings({sb,cid,shell,tabs}){
     status.textContent=action==='test'?'Enviando teste...':'Salvando...';
     if(action==='test'){
      const {data,error}=await sb.functions.invoke('mei-send-notification',{body:{action:'test_template',company_id:cid,event:model.event,recipient_role:model.recipient_role,subject:subject.value,body:body.value}});
-     if(error){const detail=await error.context?.json?.().catch(()=>null);throw new Error(detail?.error||error.message);}
+     if(error)throw error;
      if(!data?.ok)throw new Error(data?.error||'Não foi possível enviar o teste.');
      status.textContent='Teste enviado para '+data.email+'. O modelo em edição ainda precisa ser salvo.';return;
     }
