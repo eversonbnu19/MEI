@@ -34,6 +34,7 @@ jobs:
           node mei-audit-web/tests/email-settings.test.mjs
           node mei-audit-web/tests/closure-reminders.test.mjs
           node mei-audit-web/tests/time-tracking.test.mjs
+          node mei-audit-web/tests/screen-data.test.mjs
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact

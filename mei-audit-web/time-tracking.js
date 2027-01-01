@@ -1,6 +1,6 @@
-import {escapeHtml as esc} from './email-core.mjs?v=48';
-import {WARN_SECONDS,localDay,clock,duration,monthRange,toLocalInput,fromLocalInput,summarize,formatCnpj} from './time-tracking-core.mjs?v=48';
-import {readLogo,reportRows,printReport} from './time-report.js?v=48';
+import {escapeHtml as esc} from './email-core.mjs?v=49';
+import {WARN_SECONDS,localDay,clock,duration,monthRange,toLocalInput,fromLocalInput,summarize,formatCnpj} from './time-tracking-core.mjs?v=49';
+import {readLogo,reportRows,printReport} from './time-report.js?v=49';
 const when=value=>value?new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'}).format(new Date(value)):'—';
 const br=day=>day.split('-').reverse().join('/');
 const noteList=notes=>notes?.length?notes.map(n=>esc(n.number||'sem número')).join(', '):'—';

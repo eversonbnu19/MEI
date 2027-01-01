@@ -12,28 +12,14 @@ function isAuditClosures(){
   return Boolean(tab)&&role.includes('Auditoria da empresa');
 }
 
-async function auditorCompany(){
-  const {data:{user},error:userErr}=await sb.auth.getUser();
-  if(userErr||!user) throw new Error('Sessão inválida.');
-  const {data,error}=await sb.from('mei_company_auditors').select('company_id').eq('user_id',user.id).limit(1);
-  if(error||!data?.length) throw new Error('Auditoria não vinculada a uma empresa.');
-  return data[0].company_id;
-}
-
 async function renderAuditClosures(){
   if(!sb||!isAuditClosures()||running) return;
   const card=[...document.querySelectorAll('.card h2')].find(h=>h.textContent?.trim()==='Fechamentos')?.closest('.card');
   if(!card||card.dataset.paymentPatched==='1') return;
   running=true;
   try{
-    const cid=await auditorCompany();
-    const [{data:closures,error:clErr},{data:invoices,error:invErr},{data:postings,error:postingErr}]=await Promise.all([
-      sb.from('mei_closures').select('*').eq('company_id',cid).order('closed_at',{ascending:false}),
-      sb.from('mei_invoices').select('*'),
-      sb.from('mei_erp_postings').select('closure_id,posted_at')
-    ]);
-    if(clErr) throw clErr;
-    if(invErr) throw invErr;
+    const {closures,invoices}=window.__GESTAO_SCREEN__||{};
+    const {data:postings,error:postingErr}=await sb.from('mei_erp_postings').select('closure_id,posted_at');
     if(postingErr) throw postingErr;
     const invs=invoices||[];
     const byClosure=new Map((postings||[]).map(posting=>[posting.closure_id,posting]));

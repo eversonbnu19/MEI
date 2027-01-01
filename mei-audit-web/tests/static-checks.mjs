@@ -30,7 +30,6 @@ for(const [file,paths] of [
   ['time-report.js',['email-core.mjs','time-tracking-core.mjs']],
   ['closure-reminders.js',['email-core.mjs','closure-reminders-core.mjs']],
   ['email-settings.js',['email-core.mjs']],
-  ['patch-direct-users.js',['config.js']],
   ['direct-registration.js',['config.js']]
 ]){
   const source=read(file);

@@ -12,14 +12,6 @@ function isAuditorHome(){
   return Boolean(tab)&&role.includes('Auditoria da empresa');
 }
 
-async function erpCompany(){
-  const {data:{user},error:userError}=await erpSb.auth.getUser();
-  if(userError||!user) throw new Error('Sessão inválida.');
-  const {data,error}=await erpSb.from('mei_company_auditors').select('company_id').eq('user_id',user.id).limit(1);
-  if(error||!data?.length) throw new Error('Auditoria não vinculada a uma empresa.');
-  return data[0].company_id;
-}
-
 async function openInvoice(path){
   const {data,error}=await erpSb.storage.from('mei-invoices').createSignedUrl(path,120);
   if(error) throw error;
@@ -48,17 +40,15 @@ async function renderErpPending(){
   if(!erpSb||!isAuditorHome()||erpBusy||document.querySelector('[data-erp-pending]')) return;
   erpBusy=true;
   try{
-    const companyId=await erpCompany();
-    const [{data:closures,error:closureError},{data:invoices,error:invoiceError},{data:postings,error:postingError}]=await Promise.all([
-      erpSb.from('mei_closures').select('id,period_start,period_end,total_value,model,status').eq('company_id',companyId).eq('status','sent_to_payment').order('closed_at',{ascending:false}),
+    const closures=(window.__GESTAO_SCREEN__?.closures||[]).filter(closure=>closure.status==='sent_to_payment');
+    const [{data:invoices,error:invoiceError},{data:postings,error:postingError}]=await Promise.all([
       erpSb.from('mei_invoices').select('closure_id,invoice_number,storage_path'),
       erpSb.from('mei_erp_postings').select('closure_id')
     ]);
-    if(closureError) throw closureError;
     if(invoiceError) throw invoiceError;
     if(postingError) throw postingError;
     const posted=new Set((postings||[]).map(posting=>posting.closure_id));
-    const pending=(closures||[]).filter(closure=>!posted.has(closure.id));
+    const pending=closures.filter(closure=>!posted.has(closure.id));
     const panel=document.createElement('section');
     panel.className='card';panel.dataset.erpPending='1';
     panel.innerHTML=`<h2>NFSe aguardando conferência final e lançamento no ERP</h2><p class="meta" data-erp-pending-count>${pending.length?`${pending.length} NFSe${pending.length===1?'':'s'} precisa${pending.length===1?'':'m'} da sua ação.`:'Não há NFSe pendente de lançamento no ERP.'}</p>${pending.length?`<div class="table"><table><thead><tr><th>Período</th><th>NFSe</th><th>Valor</th><th>Ações</th></tr></thead><tbody>${pending.map(closure=>{const invoice=(invoices||[]).find(item=>item.closure_id===closure.id);return `<tr><td>${erpEsc(closure.period_start)} a ${erpEsc(closure.period_end)}</td><td>${erpEsc(invoice?.invoice_number||'—')}</td><td>${erpMoney(closure.total_value)}</td><td class="actions">${invoice?.storage_path?`<button class="sec" data-erp-download="${erpEsc(invoice.storage_path)}">Baixar NFSe</button>`:''}<button class="pri" data-erp-posted="${erpEsc(closure.id)}">NFSe lançada no ERP</button></td></tr>`;}).join('')}</tbody></table></div>`:''}`;

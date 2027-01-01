@@ -29,14 +29,6 @@ function isCompanyDashboard(){
   return Boolean(panelBtn)&&companyLabel.includes('Gestão da empresa');
 }
 
-async function companyId(){
-  const {data:{user},error:userErr}=await sb.auth.getUser();
-  if(userErr||!user) throw new Error('Sessão inválida.');
-  const {data,error}=await sb.from('mei_company_users').select('company_id').eq('user_id',user.id).limit(1);
-  if(error||!data?.length) throw new Error('Empresa não encontrada.');
-  return data[0].company_id;
-}
-
 async function patchDashboard(){
   removeOldFlowCard();
   if(!sb||!isCompanyDashboard()) return;
@@ -44,10 +36,7 @@ async function patchDashboard(){
   if(!main||main.dataset.renewalChecked==='1'||running) return;
   running=true;
   try{
-    const cid=await companyId();
-    const {data,error}=await sb.from('mei_contracts').select('id,code,service,end_date,status').eq('company_id',cid);
-    if(error) throw error;
-    const due=(data||[])
+    const due=(window.__GESTAO_SCREEN__?.contracts||[])
       .filter(c=>c.status==='active'&&c.end_date)
       .map(c=>({...c,days:daysUntil(c.end_date)}))
       .filter(c=>c.days<=30)

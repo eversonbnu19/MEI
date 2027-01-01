@@ -1,7 +1,6 @@
 const sb=window.__GESTAO_SB__;
 const appRoot=document.querySelector('#app');
 let running=false;
-let companyIdCache=null;
 
 const esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 const brl=n=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(n||0));
@@ -18,18 +17,6 @@ const statusLabel=s=>({awaiting_invoice:'Aguardando NF',invoice_sent:'NF enviada
 function roleText(){return document.querySelector('.top > div:first-child small')?.textContent||'';}
 function activeTab(){return document.querySelector('.tabs .active')?.dataset?.tab||'';}
 function isCompanyContracts(){return roleText().includes('Gestão da empresa')&&activeTab()==='contratos';}
-function isMeiHistory(){return roleText().includes('Execução mobile')&&activeTab()==='historico';}
-function isMeiHome(){return roleText().includes('Execução mobile')&&activeTab()==='inicio';}
-
-async function getCompanyId(){
-  if(companyIdCache) return companyIdCache;
-  const {data:{user},error:userErr}=await sb.auth.getUser();
-  if(userErr||!user) throw new Error('Sessão inválida.');
-  const {data,error}=await sb.from('mei_company_users').select('company_id').eq('user_id',user.id).limit(1);
-  if(error||!data?.length) throw new Error('Empresa não encontrada.');
-  companyIdCache=data[0].company_id;
-  return companyIdCache;
-}
 
 function lockReason(entry,closureMap){
   if(entry.is_voided) return 'Lançamento cancelado';
@@ -133,17 +120,21 @@ async function renderSelectedContract(contractId,force=false){
   host.dataset.contractId=contractId;
   host.innerHTML='<p class="meta">Carregando lançamentos...</p>';
   try{
-    const cid=await getCompanyId();
-    const {data:contracts,error:cErr}=await sb.from('mei_contracts').select('*').eq('company_id',cid).eq('id',contractId).limit(1);
-    if(cErr||!contracts?.length) throw cErr||new Error('Contrato não encontrado.');
-    const contract=contracts[0];
-    const {data:closures,error:clErr}=await sb.from('mei_closures').select('id,status,period_start,period_end').eq('company_id',cid).eq('contract_id',contractId);
+    const {cid,contracts}=window.__GESTAO_SCREEN__;
+    const contract=contracts?.find(c=>c.id===contractId);
+    if(!contract) throw new Error('Contrato não encontrado.');
+    const [table,order]=contract.model==='hour'?['mei_hour_entries','started_at']:['mei_piece_entries','produced_at'];
+    const [{data:closures,error:clErr},{data,error}]=await Promise.all([
+      sb.from('mei_closures').select('id,status,period_start,period_end').eq('company_id',cid).eq('contract_id',contractId),
+      sb.from(table).select('*').eq('contract_id',contractId).order(order,{ascending:false})
+    ]);
     if(clErr) throw clErr;
+    if(error) throw error;
+    // Outro contrato pode ter sido escolhido durante a consulta.
+    if(host.dataset.contractId!==contractId) return;
+    const entries=data||[];
     const closureMap=new Map((closures||[]).map(c=>[c.id,c]));
     if(contract.model==='hour'){
-      const {data,error}=await sb.from('mei_hour_entries').select('*').eq('contract_id',contractId).order('started_at',{ascending:false});
-      if(error) throw error;
-      const entries=data||[];
       host.innerHTML=`<div class="table"><table><tr><th>Dia</th><th>Entrada</th><th>Saída</th><th>Minutos</th><th>Valor</th><th>Situação</th><th>Ação</th></tr>${entries.map(e=>{
         const lock=e.ended_at?lockReason(e,closureMap):'Em andamento';
         const cl=e.closure_id?closureMap.get(e.closure_id):null;
@@ -155,9 +146,6 @@ async function renderSelectedContract(contractId,force=false){
         btn.onclick=()=>openHourEditor(entry,contract);
       });
     }else{
-      const {data,error}=await sb.from('mei_piece_entries').select('*').eq('contract_id',contractId).order('produced_at',{ascending:false});
-      if(error) throw error;
-      const entries=data||[];
       host.innerHTML=`<div class="table"><table><tr><th>Data</th><th>Peça</th><th>Lote</th><th>Quantidade</th><th>Valor unitário</th><th>Total</th><th>Situação</th><th>Ação</th></tr>${entries.map(e=>{
         const lock=lockReason(e,closureMap);
         const cl=e.closure_id?closureMap.get(e.closure_id):null;
@@ -177,13 +165,11 @@ async function patchCompanyContracts(){
   if(document.querySelector('#entryAdjustmentManager')) return;
   running=true;
   try{
-    const cid=await getCompanyId();
-    const {data:contracts,error}=await sb.from('mei_contracts').select('id,code,service,model,status').eq('company_id',cid).order('created_at',{ascending:false});
-    if(error) throw error;
+    const contracts=[...(window.__GESTAO_SCREEN__?.contracts||[])].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
     const card=document.createElement('div');
     card.className='card';
     card.id='entryAdjustmentManager';
-    card.innerHTML=`<h2>Correção de lançamentos</h2><p class="meta">Ajustes exigem motivo e ficam registrados na auditoria. Lançamentos após envio da NF ficam bloqueados.</p><div class="field"><label>Contrato</label><select id="entryAdjustmentContract">${(contracts||[]).map(c=>`<option value="${c.id}">${esc(c.code)} — ${esc(c.service)} — ${c.model==='hour'?'Hora':'Peça'}</option>`).join('')}</select></div><div id="entryAdjustmentRows"></div>`;
+    card.innerHTML=`<h2>Correção de lançamentos</h2><p class="meta">Ajustes exigem motivo e ficam registrados na auditoria. Lançamentos após envio da NF ficam bloqueados.</p><div class="field"><label>Contrato</label><select id="entryAdjustmentContract">${contracts.map(c=>`<option value="${c.id}">${esc(c.code)} — ${esc(c.service)} — ${c.model==='hour'?'Hora':'Peça'}</option>`).join('')}</select></div><div id="entryAdjustmentRows"></div>`;
     document.querySelector('main.wrap')?.append(card);
     const select=card.querySelector('#entryAdjustmentContract');
     select.onchange=()=>{closeEditor();renderSelectedContract(select.value,true);};
@@ -192,52 +178,7 @@ async function patchCompanyContracts(){
   finally{running=false;}
 }
 
-async function patchMeiHistory(){
-  if(!isMeiHistory()||running) return;
-  const historyCard=[...document.querySelectorAll('.card h2')].find(h=>h.textContent?.trim()==='Histórico')?.closest('.card');
-  if(!historyCard||historyCard.dataset.adjustmentsPatched==='1') return;
-  running=true;
-  try{
-    const {data:{user},error:uErr}=await sb.auth.getUser();
-    if(uErr||!user) throw new Error('Sessão inválida.');
-    const [{data:h,error:hErr},{data:p,error:pErr}]=await Promise.all([
-      sb.from('mei_hour_entries').select('*').eq('mei_id',user.id).order('started_at',{ascending:false}),
-      sb.from('mei_piece_entries').select('*').eq('mei_id',user.id).order('produced_at',{ascending:false})
-    ]);
-    if(hErr) throw hErr;if(pErr) throw pErr;
-    const rows=[
-      ...(h||[]).map(x=>({d:x.started_at,type:'Hora',record:`${fmtDateTime(x.started_at)} → ${fmtDateTime(x.ended_at)}`,qty:x.minutes_worked?`${(x.minutes_worked/60).toFixed(2)} h`:'Em andamento',value:x.is_voided?0:x.total_value,closure:x.closure_id,voided:x.is_voided,reason:x.adjustment_reason,adjusted:x.adjusted_at})),
-      ...(p||[]).map(x=>({d:x.produced_at,type:'Peça',record:`${x.piece_name} • lote ${x.lot_number}`,qty:x.quantity,value:x.is_voided?0:x.total_value,closure:x.closure_id,voided:x.is_voided,reason:x.adjustment_reason,adjusted:x.adjusted_at}))
-    ].sort((a,b)=>new Date(b.d)-new Date(a.d));
-    historyCard.innerHTML=`<h2>Histórico</h2><div class="table"><table><tr><th>Data</th><th>Modelo</th><th>Registro</th><th>Qtd/Horas</th><th>Valor</th><th>Fechamento</th><th>Ajuste da Empresa</th></tr>${rows.map(x=>`<tr><td>${fmtDateTime(x.d)}</td><td>${x.type}</td><td>${esc(x.record)}</td><td>${esc(x.qty)}</td><td>${brl(x.value)}</td><td>${x.closure?'<span class="badge b-ok">Fechado</span>':'<span class="badge b-warn">Aberto</span>'}</td><td>${x.adjusted?`<span class="badge b-warn">${x.voided?'Cancelado':'Ajustado'}</span><br><small>${fmtDateTime(x.adjusted)} • Motivo: ${esc(x.reason||'—')}</small>`:'—'}</td></tr>`).join('')||'<tr><td colspan="7">Nenhum lançamento.</td></tr>'}</table></div>`;
-    historyCard.dataset.adjustmentsPatched='1';
-  }catch(e){console.error('Falha ao exibir ajustes no histórico do MEI:',e);}
-  finally{running=false;}
-}
-
-async function patchMeiHomeValue(){
-  if(!isMeiHome()||running) return;
-  const kpis=document.querySelectorAll('.card.kpi strong');
-  if(!kpis.length||document.querySelector('main.wrap')?.dataset.adjustedToday==='1') return;
-  running=true;
-  try{
-    const {data:{user},error:uErr}=await sb.auth.getUser();
-    if(uErr||!user) throw new Error('Sessão inválida.');
-    const [{data:h,error:hErr},{data:p,error:pErr}]=await Promise.all([
-      sb.from('mei_hour_entries').select('ended_at,total_value,is_voided').eq('mei_id',user.id),
-      sb.from('mei_piece_entries').select('produced_at,total_value,is_voided').eq('mei_id',user.id)
-    ]);
-    if(hErr) throw hErr;if(pErr) throw pErr;
-    const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date());
-    const totalH=(h||[]).filter(x=>!x.is_voided&&x.ended_at&&new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date(x.ended_at))===day).reduce((s,x)=>s+Number(x.total_value||0),0);
-    const totalP=(p||[]).filter(x=>!x.is_voided&&new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date(x.produced_at))===day).reduce((s,x)=>s+Number(x.total_value||0),0);
-    kpis[0].textContent=brl(totalH+totalP);
-    document.querySelector('main.wrap').dataset.adjustedToday='1';
-  }catch(e){console.error('Falha ao recalcular valor de hoje:',e);}
-  finally{running=false;}
-}
-
-function apply(){patchCompanyContracts();patchMeiHistory();patchMeiHomeValue();}
+function apply(){patchCompanyContracts();}
 if(appRoot){
   let scheduled=false;
   const observer=new MutationObserver(()=>{

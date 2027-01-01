@@ -1,9 +1,6 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=48';
-const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
+const sb=window.__GESTAO_SB__;
 
 const esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
-let companyIdCache=null;
 let usersRefreshPromise=null;
 let editingTarget=null;
 
@@ -19,14 +16,10 @@ function renameApp(){
   });
 }
 
-async function getCompanyId(){
-  if(companyIdCache) return companyIdCache;
-  const {data:{user},error:userErr}=await sb.auth.getUser();
-  if(userErr||!user) throw new Error('Sessão inválida.');
-  const {data:links,error:linkErr}=await sb.from('mei_company_users').select('company_id').eq('user_id',user.id).limit(1);
-  if(linkErr||!links?.length) throw new Error('Empresa não encontrada para este usuário.');
-  companyIdCache=links[0].company_id;
-  return companyIdCache;
+function getCompanyId(){
+  const cid=window.__GESTAO_SCREEN__?.cid;
+  if(!cid) throw new Error('Empresa não encontrada para este usuário.');
+  return cid;
 }
 
 function usersTable(){
@@ -35,30 +28,26 @@ function usersTable(){
   return title?.closest('.card')?.querySelector('table')||null;
 }
 
-function userSignature(people){
-  return JSON.stringify(people.map(p=>[p.user_id||'',p.name||'',p.email||'',p.cnpj||'',p.role||'',p.status||'']));
-}
-
 async function refreshUserManagement(force=false){
   const table=usersTable();
-  if(!table) return;
+  if(!table||(!force&&table.dataset.managed==='1')) return;
   if(usersRefreshPromise) return usersRefreshPromise;
   usersRefreshPromise=(async()=>{
     try{
-      const companyId=await getCompanyId();
-      const [{data:peopleData,error:peopleErr},{data:{user},error:userErr}]=await Promise.all([
-        sb.rpc('mei_company_people',{p_company:companyId}),
-        sb.auth.getUser()
-      ]);
-      if(peopleErr) throw peopleErr;
-      if(userErr||!user) throw new Error('Sessão inválida.');
-      const {data:companyProfile,error:profileErr}=await sb.from('mei_profiles').select('id,name,email,cnpj,role').eq('id',user.id).maybeSingle();
-      if(profileErr) throw profileErr;
-      const companyPerson=companyProfile?{user_id:companyProfile.id,name:companyProfile.name,email:companyProfile.email,cnpj:companyProfile.cnpj,role:'company',status:'active'}:null;
-      const people=[...(companyPerson?[companyPerson]:[]),...(peopleData||[])];
-      const signature=userSignature(people);
-      if(!force && table.dataset.managementSignature===signature) return;
-      table.dataset.managementSignature=signature;
+      const screen=window.__GESTAO_SCREEN__;
+      if(force){
+        const [{data:peopleData,error:peopleErr},{data:fresh,error:profileErr}]=await Promise.all([
+          sb.rpc('mei_company_people',{p_company:getCompanyId()}),
+          sb.from('mei_profiles').select('id,name,email,cnpj,role').eq('id',screen.profile.id).maybeSingle()
+        ]);
+        if(peopleErr) throw peopleErr;
+        if(profileErr) throw profileErr;
+        screen.people=peopleData||[];
+        Object.assign(screen.profile,fresh);
+      }
+      const own=screen.profile;
+      const people=[{user_id:own.id,name:own.name,email:own.email,cnpj:own.cnpj,role:'company',status:'active'},...(screen.people||[])];
+      table.dataset.managed='1';
       table.innerHTML=`<tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Status</th><th>Ações</th></tr>${people.map(p=>{
         const active=Boolean(p.user_id)&&p.status==='active';
         const isCompany=p.role==='company';
@@ -165,7 +154,7 @@ function bindUserActions(){
       if(!confirm(`Excluir ${name}?\n\nUsuários ativos terão o acesso bloqueado e o histórico preservado. Convites pendentes serão removidos.`)) return;
       try{
         btn.disabled=true;btn.textContent='Excluindo...';
-        const companyId=await getCompanyId();
+        const companyId=getCompanyId();
         const body={action:'delete',company_id:companyId};
         if(btn.dataset.userId) body.user_id=btn.dataset.userId;
         else {body.invite_email=btn.dataset.inviteEmail||'';body.invite_role=btn.dataset.inviteRole||'';}
@@ -206,7 +195,7 @@ async function patchUserForm(){
         const password=document.querySelector('#invitePassword')?.value||'';
         if(!email||!name) throw new Error('Informe nome e e-mail.');
         if(password && password.length<8) throw new Error('A nova senha deve ter pelo menos 8 caracteres.');
-        const companyId=await getCompanyId();
+        const companyId=getCompanyId();
 
         if(editingTarget){
           btn.textContent='Atualizando...';

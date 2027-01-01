@@ -16,14 +16,6 @@ function isContractsTab(){
   return Boolean(active)&&companyLabel.includes('Gestão da empresa');
 }
 
-async function getCompanyId(){
-  const {data:{user},error:userErr}=await sb.auth.getUser();
-  if(userErr||!user) throw new Error('Sessão inválida.');
-  const {data,error}=await sb.from('mei_company_users').select('company_id').eq('user_id',user.id).limit(1);
-  if(error||!data?.length) throw new Error('Empresa não encontrada.');
-  return data[0].company_id;
-}
-
 function contractsTable(){
   const title=[...document.querySelectorAll('.card h2')].find(x=>x.textContent?.trim()==='Contratos');
   return title?.closest('.card')?.querySelector('table')||null;
@@ -71,10 +63,13 @@ async function patchContracts(force=false){
   if(!force&&table.dataset.cancelPatched==='1') return;
   patching=true;
   try{
-    const cid=await getCompanyId();
-    const {data,error}=await sb.from('mei_contracts').select('id,code,service,model,hour_rate,status,start_date,end_date,cancelled_at,cancellation_reason').eq('company_id',cid);
-    if(error) throw error;
-    const contracts=data||[];
+    const screen=window.__GESTAO_SCREEN__;
+    if(force){
+      const {data,error}=await sb.from('mei_contracts').select('*').eq('company_id',screen.cid);
+      if(error) throw error;
+      screen.contracts=data||[];
+    }
+    const contracts=screen?.contracts||[];
     const rows=[...table.querySelectorAll('tr')].slice(1);
     const header=[...table.querySelectorAll('tr:first-child th')];
     if(header.length&&!header.some(x=>x.textContent?.trim()==='Status')){

@@ -23,15 +23,18 @@ sb.rpc=async(name,args,...rest)=>{
 
 async function addRetryControls(){
   const active=document.querySelector('.tabs [data-tab="fechamentos"].active');
-  if(!active||document.querySelector('[data-notification-retry]')) return;
+  const host=active&&[...document.querySelectorAll('.card h2')].find(h=>h.textContent.trim()==='Fechamentos')?.closest('.card');
+  // Uma consulta por tela: as demais mudanças na página não repetem a chamada.
+  if(!host||host.dataset.retryChecked==='1') return;
+  host.dataset.retryChecked='1';
   const {data,error}=await sb.functions.invoke('mei-send-notification',{body:{action:'list'}});
   if(error||!data?.notifications?.length) return;
   const failed=data.notifications.filter(n=>n.status==='failed'&&!n.manual_request_id);
   if(!failed.length) return;
-  const host=[...document.querySelectorAll('.card h2')].find(h=>h.textContent.trim()==='Fechamentos')?.closest('.card');
-  if(!host) return;
+  if(!host.isConnected) return;
   const items=failed.map(n=>`<li>${String(n.recipient_role||'Destinatário')} — ${String(n.email||'')} (${String(n.event||'')}) <button class="sec" data-notification-retry="${String(n.id)}">Reenviar</button></li>`).join('');
-  host.insertAdjacentHTML('beforeend',`<section class="card"><h3>Comunicações pendentes</h3><p class="meta">O processo foi concluído; os e-mails abaixo podem ser reenviados.</p><ul>${items}</ul></section>`);
+  // Fora do cartão, porque a Auditoria redesenha o conteúdo dele.
+  host.insertAdjacentHTML('afterend',`<section class="card"><h3>Comunicações pendentes</h3><p class="meta">O processo foi concluído; os e-mails abaixo podem ser reenviados.</p><ul>${items}</ul></section>`);
   document.querySelectorAll('[data-notification-retry]').forEach(button=>button.onclick=async()=>{
     button.disabled=true;
     const {error}=await sb.functions.invoke('mei-send-notification',{body:{action:'retry',notification_id:button.dataset.notificationRetry}});
